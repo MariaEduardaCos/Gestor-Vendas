@@ -38,3 +38,30 @@ export interface ProdutoDTO {
   criado_em: string;
   atualizado_em: string;
 }
+
+/** Item do catálogo da campanha (catálogo virtual): ainda não é um produto da conta. */
+export interface SugestaoCatalogoDTO {
+  referencia_id: string;
+  marca_id: string;
+  marca_nome: string;
+  nome: string;
+  variante: string | null;
+  codigo_barras: string | null;
+  codigo_revista: string | null;
+  imagem_url: string | null;
+  preco_sugerido_centavos: number;
+  ciclo: string;
+  oficial: boolean;
+  /** Produto da conta que corresponde a este item, se ela já o tiver. */
+  produto_id: string | null;
+}
+
+export interface SugestoesCatalogoDTO {
+  itens: SugestaoCatalogoDTO[];
+  total: number;
+  pagina: number;
+  limite: number;
+  tem_mais: boolean;
+  /** Marcas da conta e quantos produtos cada uma tem no catálogo da campanha. */
+  marcas: Array<{ id: string; nome: string; produtos: number }>;
+}

@@ -1,0 +1,284 @@
+import type { Prisma, PrismaClient, ProdutoReferencia } from '@prisma/client';
+import {
+  Produto,
+  acharProdutoDaLinha,
+  classificarCodigo,
+  gerarUuidV7,
+  normalizarTexto,
+  variantesCodigoBarras
+} from '@consultorasync/core';
+import { imagemSegura } from './consulta-online.js';
+import { produtoParaDTO } from './produto-dto.js';
+
+/**
+ * Catálogo virtual: a revendedora navega pelo catálogo da campanha das marcas que revende
+ * sem que nada seja copiado para a conta dela. O produto só passa a existir na conta
+ * (materializado) quando ela o usa: adiciona estoque, encomenda ou pede à marca.
+ * Assim o catálogo está sempre na campanha atual, sem nenhuma sincronização.
+ */
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+export const LIMITE_SUGESTOES_PADRAO = 30;
+export const LIMITE_SUGESTOES_MAXIMO = 60;
+
+interface MarcaDaConta {
+  id: string;
+  nome: string;
+  /** Nome normalizado, igual a ProdutoReferencia.marca_chave. */
+  chave: string;
+}
+
+interface ProdutoCandidato {
+  id: string;
+  marcaId: string | null;
+  nome: string;
+  variante: string | null;
+  codigoBarras: string | null;
+  codigoRevista: string | null;
+}
+
+export class ReferenciaNaoEncontrada extends Error {
+  constructor() {
+    super('Este produto não está mais no catálogo.');
+  }
+}
+
+/** Marcas da conta, uma por nome normalizado (é por ele que o catálogo é ligado à marca). */
+async function marcasDaConta(db: Db, operacaoId: string): Promise<MarcaDaConta[]> {
+  const marcas = await db.marca.findMany({
+    where: { operacao_id: operacaoId },
+    select: { id: true, nome: true },
+    orderBy: [{ criado_em: 'asc' }, { id: 'asc' }]
+  });
+  const vistas = new Set<string>();
+  return marcas.flatMap((m) => {
+    const chave = normalizarTexto(m.nome);
+    if (!chave || vistas.has(chave)) return [];
+    vistas.add(chave);
+    return [{ id: m.id, nome: m.nome, chave }];
+  });
+}
+
+/**
+ * Parte do catálogo da marca que vale agora (mesma regra de referenciasDaCampanhaAtual):
+ * a campanha oficial mais recente; sem carga oficial, o que as revendedoras compartilharam.
+ */
+async function filtroCampanhaAtual(db: Db, marcaChave: string): Promise<Prisma.ProdutoReferenciaWhereInput> {
+  const oficial = await db.produtoReferencia.findFirst({
+    where: { marca_chave: marcaChave, origem: 'OFICIAL' },
+    orderBy: { atualizado_em: 'desc' },
+    select: { ciclo: true }
+  });
+  return oficial ? { marca_chave: marcaChave, origem: 'OFICIAL', ciclo: oficial.ciclo } : { marca_chave: marcaChave };
+}
+
+/** Busca por código de barras, código da revista ou palavras do nome/variante (todas precisam aparecer). */
+function filtroBusca(termo: string): Prisma.ProdutoReferenciaWhereInput | null {
+  const c = classificarCodigo(termo);
+  if (c.tipo === 'BARRAS') return { codigo_barras: { in: variantesCodigoBarras(c.valor) } };
+  if (c.tipo === 'REVISTA') return { OR: [{ codigo_revista: c.valor }, { nome: { contains: c.valor } }] };
+  const palavras = c.valor.split(/\s+/).filter(Boolean).slice(0, 6);
+  if (palavras.length === 0) return null;
+  return {
+    AND: palavras.map((p) => ({
+      OR: [
+        { nome: { contains: p, mode: 'insensitive' as const } },
+        { variante: { contains: p, mode: 'insensitive' as const } }
+      ]
+    }))
+  };
+}
+
+/** Produtos da conta que podem corresponder a estes itens do catálogo (filtro largo; a regra fina é acharProdutoDaLinha). */
+async function produtosCandidatos(
+  db: Db,
+  operacaoId: string,
+  marcaIds: string[],
+  refs: ProdutoReferencia[]
+): Promise<ProdutoCandidato[]> {
+  if (refs.length === 0 || marcaIds.length === 0) return [];
+  const barras = refs.flatMap((r) => (r.codigo_barras ? variantesCodigoBarras(r.codigo_barras) : []));
+  const revistas = refs.flatMap((r) => (r.codigo_revista ? [r.codigo_revista] : []));
+  const produtos = await db.produto.findMany({
+    where: {
+      operacao_id: operacaoId,
+      marca_id: { in: marcaIds },
+      OR: [
+        ...(barras.length ? [{ codigo_barras: { in: barras } }] : []),
+        ...(revistas.length ? [{ codigo_revista: { in: revistas } }] : []),
+        { nome: { in: refs.map((r) => r.nome), mode: 'insensitive' as const } }
+      ]
+    },
+    select: { id: true, marca_id: true, nome: true, variante: true, codigo_barras: true, codigo_revista: true }
+  });
+  return produtos.map((p) => ({
+    id: p.id,
+    marcaId: p.marca_id,
+    nome: p.nome,
+    variante: p.variante,
+    codigoBarras: p.codigo_barras,
+    codigoRevista: p.codigo_revista
+  }));
+}
+
+const linhaDaReferencia = (r: ProdutoReferencia) => ({
+  codigoBarras: r.codigo_barras,
+  codigoRevista: r.codigo_revista,
+  nome: r.nome,
+  variante: r.variante
+});
+
+export interface OpcoesSugestoes {
+  /** Nome, código de barras ou código da revista. */
+  q?: string;
+  /** Só uma marca da conta. */
+  marcaId?: string;
+  pagina?: number;
+  limite?: number;
+}
+
+/**
+ * Catálogo da campanha atual das marcas da conta, na ordem da vitrine de cada marca.
+ * Cada item diz se a revendedora já tem o produto (produto_id). Devolve null se a marca
+ * pedida não for desta conta.
+ */
+export async function listarSugestoes(db: PrismaClient, operacaoId: string, opcoes: OpcoesSugestoes) {
+  const pagina = Math.max(1, Math.floor(opcoes.pagina ?? 1) || 1);
+  const limite = Math.min(LIMITE_SUGESTOES_MAXIMO, Math.max(1, Math.floor(opcoes.limite ?? LIMITE_SUGESTOES_PADRAO) || LIMITE_SUGESTOES_PADRAO));
+
+  const todas = await marcasDaConta(db, operacaoId);
+  if (opcoes.marcaId && !todas.some((m) => m.id === opcoes.marcaId)) return null;
+
+  const porMarca = await Promise.all(
+    todas.map(async (marca) => {
+      const filtro = await filtroCampanhaAtual(db, marca.chave);
+      return { marca, filtro, produtos: await db.produtoReferencia.count({ where: filtro }) };
+    })
+  );
+  const marcas = porMarca.map((m) => ({ id: m.marca.id, nome: m.marca.nome, produtos: m.produtos }));
+
+  const escolhidas = porMarca.filter((m) => m.produtos > 0 && (!opcoes.marcaId || m.marca.id === opcoes.marcaId));
+  if (escolhidas.length === 0) return { itens: [], total: 0, pagina, limite, tem_mais: false, marcas };
+
+  const busca = opcoes.q?.trim() ? filtroBusca(opcoes.q.trim()) : null;
+  const where: Prisma.ProdutoReferenciaWhereInput = {
+    AND: [{ OR: escolhidas.map((m) => m.filtro) }, ...(busca ? [busca] : [])]
+  };
+
+  const [total, refs] = await Promise.all([
+    db.produtoReferencia.count({ where }),
+    db.produtoReferencia.findMany({
+      where,
+      // Vitrine das marcas intercalada (1º de cada marca, depois o 2º...), como na revista
+      orderBy: [{ posicao: { sort: 'asc', nulls: 'last' } }, { nome: 'asc' }, { id: 'asc' }],
+      skip: (pagina - 1) * limite,
+      take: limite
+    })
+  ]);
+
+  const marcaPorChave = new Map(todas.map((m) => [m.chave, m]));
+  const candidatos = await produtosCandidatos(db, operacaoId, todas.map((m) => m.id), refs);
+
+  const itens = refs.map((r) => {
+    const marca = marcaPorChave.get(r.marca_chave)!;
+    const produto = acharProdutoDaLinha(
+      candidatos.filter((p) => p.marcaId === marca.id),
+      linhaDaReferencia(r)
+    );
+    return {
+      referencia_id: r.id,
+      marca_id: marca.id,
+      marca_nome: marca.nome,
+      nome: r.nome,
+      variante: r.variante,
+      codigo_barras: r.codigo_barras,
+      codigo_revista: r.codigo_revista,
+      imagem_url: imagemSegura(r.imagem_url),
+      preco_sugerido_centavos: r.preco_sugerido_centavos,
+      ciclo: r.ciclo,
+      oficial: r.origem === 'OFICIAL',
+      produto_id: produto?.id ?? null
+    };
+  });
+
+  return { itens, total, pagina, limite, tem_mais: pagina * limite < total, marcas };
+}
+
+export interface SessaoUso {
+  operacaoId: string;
+  operadorId: string;
+  operadorNome: string;
+}
+
+/**
+ * Traz um item do catálogo para a conta: devolve o produto que ela já tem (mesmo código de
+ * barras, código da revista ou nome e variante) ou cadastra um novo com foto, códigos e o preço
+ * da campanha. Se a marca ainda não estiver na conta, ela é adicionada. Chamar de novo é seguro.
+ */
+export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, referenciaId: string) {
+  const ref = await db.produtoReferencia.findUnique({ where: { id: referenciaId } });
+  if (!ref) throw new ReferenciaNaoEncontrada();
+
+  return db.$transaction(async (tx) => {
+    const daConta = (await marcasDaConta(tx, sessao.operacaoId)).find((m) => m.chave === ref.marca_chave);
+    const marca =
+      (daConta && (await tx.marca.findFirst({ where: { id: daConta.id, operacao_id: sessao.operacaoId } }))) ||
+      (await tx.marca.create({ data: { id: gerarUuidV7(), operacao_id: sessao.operacaoId, nome: ref.marca_nome } }));
+    const marcaNova = !daConta;
+
+    const existente = acharProdutoDaLinha(
+      await produtosCandidatos(tx, sessao.operacaoId, [marca.id], [ref]),
+      linhaDaReferencia(ref)
+    );
+    if (existente) {
+      const produto = await tx.produto.findFirst({
+        where: { id: existente.id, operacao_id: sessao.operacaoId },
+        include: { marca: true, itens_estoque: true }
+      });
+      return { produto: produtoParaDTO(produto!), criado: false };
+    }
+
+    const dominio = new Produto({
+      operacaoId: sessao.operacaoId,
+      marcaId: marca.id,
+      nome: ref.nome,
+      variante: ref.variante,
+      codigoBarras: ref.codigo_barras,
+      codigoRevista: ref.codigo_revista,
+      precoVendaCentavos: ref.preco_sugerido_centavos,
+      percentualDescontoMarca: marca.percentual_padrao
+    });
+    const produto = await tx.produto.create({
+      data: {
+        id: dominio.id,
+        operacao_id: sessao.operacaoId,
+        marca_id: marca.id,
+        nome: dominio.nome,
+        variante: dominio.variante,
+        codigo_barras: dominio.codigoBarras,
+        codigo_revista: dominio.codigoRevista,
+        imagem_url: imagemSegura(ref.imagem_url),
+        preco_venda_centavos: dominio.precoVendaCentavos,
+        custo_centavos: dominio.custoCentavos,
+        proveniencia_custo: dominio.provenienciaCusto,
+        ciclo_catalogo: ref.ciclo
+      },
+      include: { marca: true, itens_estoque: true }
+    });
+
+    await tx.registroAuditoria.create({
+      data: {
+        id: gerarUuidV7(),
+        operacao_id: sessao.operacaoId,
+        operador_id: sessao.operadorId,
+        operador_nome: sessao.operadorNome,
+        acao: 'CADASTRAR_PRODUTO',
+        detalhes: `Produto do catálogo ${ref.ciclo} da marca ${marca.nome}${marcaNova ? ' (marca adicionada à conta)' : ''}: ${produto.nome}${produto.variante ? ` (${produto.variante})` : ''} - Preço: ${dominio.precoVendaFormatado} (ID: ${produto.id})`,
+        criado_em: new Date()
+      }
+    });
+
+    return { produto: produtoParaDTO(produto), criado: true };
+  });
+}

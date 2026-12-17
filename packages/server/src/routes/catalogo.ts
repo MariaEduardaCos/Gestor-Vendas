@@ -12,6 +12,7 @@ import {
 } from '@consultorasync/core';
 import type { PrismaClient } from '@prisma/client';
 import { imagemSegura } from '../services/consulta-online.js';
+import { listarSugestoes, usarReferencia, ReferenciaNaoEncontrada } from '../services/catalogo-virtual.js';
 
 interface ImportarCatalogoBody {
   ciclo: string;
@@ -25,6 +26,52 @@ interface ImportarCatalogoBody {
 const MAX_ITENS = 2000;
 
 export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
+  // GET /api/catalogo/sugestoes — catálogo da campanha das marcas da conta (catálogo virtual:
+  // nada é copiado; produto_id diz quais a revendedora já tem)
+  fastify.get<{ Querystring: { q?: string; marca_id?: string; pagina?: string; limite?: string } }>(
+    '/api/catalogo/sugestoes',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const { q, marca_id, pagina, limite } = request.query;
+      const resultado = await listarSugestoes(fastify.prisma, request.session!.operacaoId, {
+        q,
+        marcaId: marca_id?.trim() || undefined,
+        pagina: pagina ? Number(pagina) : undefined,
+        limite: limite ? Number(limite) : undefined
+      });
+      if (!resultado) {
+        return reply.status(404).type('application/problem+json').send(
+          createProblemDetails(404, 'MARCA_NAO_ENCONTRADA', 'Marca Não Encontrada', 'A marca não existe ou não pertence a esta operação.')
+        );
+      }
+      return reply.send(resultado);
+    }
+  );
+
+  // POST /api/catalogo/sugestoes/:id/usar — traz o item do catálogo para a conta (ou devolve o que ela já tem)
+  fastify.post<{ Params: { id: string } }>(
+    '/api/catalogo/sugestoes/:id/usar',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const session = request.session!;
+      try {
+        const { produto, criado } = await usarReferencia(
+          fastify.prisma,
+          { operacaoId: session.operacaoId, operadorId: session.operadorId, operadorNome: session.operadorNome },
+          request.params.id
+        );
+        return reply.status(criado ? 201 : 200).send(produto);
+      } catch (e) {
+        if (e instanceof ReferenciaNaoEncontrada) {
+          return reply.status(404).type('application/problem+json').send(
+            createProblemDetails(404, 'NOT_FOUND', 'Produto fora do catálogo', e.message)
+          );
+        }
+        throw e;
+      }
+    }
+  );
+
   // POST /api/marcas/:id/catalogo — carrega o catálogo do ciclo da marca (prévia ou aplicação)
   fastify.post<{ Params: { id: string }; Body: ImportarCatalogoBody }>(
     '/api/marcas/:id/catalogo',
@@ -251,6 +298,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
       }
       return reply.send(
         refs.map((r) => ({
+          referencia_id: r.id,
           marca_nome: r.marca_nome,
           nome: r.nome,
           variante: r.variante,

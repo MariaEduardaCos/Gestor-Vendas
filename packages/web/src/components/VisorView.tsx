@@ -7,6 +7,7 @@ import type { ProdutoDTO } from '../types/produto';
 import { PesquisaOnline, type DadosOnline } from '../app/leitura/PesquisaOnline';
 
 interface SugestaoCompartilhada {
+  referencia_id: string;
   marca_nome: string;
   nome: string;
   variante: string | null;
@@ -119,27 +120,14 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
 
   const usarSugestao = async (s: SugestaoCompartilhada) => {
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {};
       if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
-      const marcas: Array<{ id: string; nome: string }> = await fetch('/api/marcas', { headers }).then((r) => (r.ok ? r.json() : []));
-      const marca = marcas.find((m) => normalizarTexto(m.nome) === normalizarTexto(s.marca_nome));
-      const res = await fetch('/api/produtos', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          marca_id: marca?.id ?? null,
-          nome: s.nome,
-          variante: s.variante,
-          codigo_barras: s.codigo_barras,
-          codigo_revista: s.codigo_revista,
-          imagem_url: s.imagem_url ?? null,
-          preco_venda_centavos: s.preco_sugerido_centavos
-        })
-      });
+      // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar
+      const res = await fetch(`/api/catalogo/sugestoes/${s.referencia_id}/usar`, { method: 'POST', headers });
       const corpo = await res.json();
       if (!res.ok) throw new Error(corpo?.detail || 'Não foi possível cadastrar o produto.');
       setSugestao(null);
-      handleProdutoCadastradoComSucesso({ ...corpo, estoque: { presentes: 0, reservados: 0, pronta_entrega: 0 } });
+      handleProdutoCadastradoComSucesso(corpo);
     } catch (e) {
       setAlertaErro((e as Error).message);
     }

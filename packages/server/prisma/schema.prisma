@@ -438,7 +438,7 @@ model ProdutoReferencia {
   ciclo                   String
   /// "OFICIAL": carga da campanha feita pela administração do sistema; "COMUNIDADE": revendedoras
   origem                  String   @default("COMUNIDADE")
-  /// Ordem do produto na vitrine da marca (1 = primeiro). Serve de "mais vendidos" no cadastro.
+  /// Ordem do produto na vitrine da marca (1 = primeiro). Ordena as sugestões do catálogo virtual.
   posicao                 Int?
   contribuicoes           Int      @default(1)
   atualizado_em           DateTime @updatedAt

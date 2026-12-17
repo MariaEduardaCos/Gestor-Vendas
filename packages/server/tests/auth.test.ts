@@ -176,14 +176,13 @@ describe('Produção: sem atalhos de desenvolvimento', () => {
   });
 });
 
-describe('Cadastro já com os produtos mais vendidos', () => {
+describe('Cadastro com as marcas que ela revende (catálogo virtual)', () => {
   const app = buildApp({ prisma });
   const MARCA = 'Marca Teste Vitrine';
   const CHAVE = 'marca teste vitrine';
 
   beforeAll(async () => {
     await prisma.produtoReferencia.deleteMany({ where: { marca_chave: CHAVE } });
-    // 70 produtos gravados fora de ordem: a conta nova deve receber os 60 primeiros da vitrine.
     for (let i = 70; i >= 1; i--) {
       await prisma.produtoReferencia.create({
         data: {
@@ -208,28 +207,31 @@ describe('Cadastro já com os produtos mais vendidos', () => {
     await app.close();
   });
 
-  it('oferece a marca na configuração da tela de entrada', async () => {
+  it('oferece a marca na configuração da tela de entrada, com o tamanho do catálogo da campanha', async () => {
     const config = (await app.inject({ method: 'GET', url: '/api/auth/config' })).json();
-    expect(config.marcas_iniciais).toContainEqual({ marca: MARCA, produtos: 60 });
+    expect(config.marcas_iniciais).toContainEqual({ marca: MARCA, produtos: 70 });
   });
 
-  it('cria a marca e os 60 primeiros produtos da vitrine, ignorando marca sem catálogo', async () => {
+  it('cria só a marca, sem copiar produtos, e ignora marca sem catálogo', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/cadastro',
-      payload: { nome_negocio: 'Revenda Vitrine', nome: 'Bia', usuario: 'teste.vitrine.bia', pin: '2580', marcas_iniciais: [MARCA, 'Marca Que Nao Existe'] }
+      payload: { nome_negocio: 'Revenda Vitrine', nome: 'Bia', usuario: 'teste.vitrine.bia', pin: '2580', marcas_iniciais: [MARCA.toUpperCase(), 'Marca Que Nao Existe'] }
     });
     expect(res.statusCode).toBe(201);
-    expect(res.json().produtos_iniciais).toEqual({ [MARCA]: 60 });
+    expect(res.json().marcas_iniciais).toEqual([MARCA]);
 
     const [operacaoId] = await idsDasOperacoesComUsuario('teste.vitrine');
     const marcas = await prisma.marca.findMany({ where: { operacao_id: operacaoId } });
     expect(marcas.map((m) => m.nome)).toEqual([MARCA]);
-    const produtos = await prisma.produto.findMany({ where: { operacao_id: operacaoId } });
-    expect(produtos).toHaveLength(60);
-    const codigos = produtos.map((p) => Number(p.codigo_revista));
-    expect(Math.max(...codigos)).toBe(10060);
-    expect(produtos.find((p) => p.codigo_revista === '10001')).toMatchObject({ nome: 'Produto 1', preco_venda_centavos: 1001 });
+    expect(await prisma.produto.count({ where: { operacao_id: operacaoId } })).toBe(0);
+
+    // O catálogo inteiro já aparece como sugestão, na ordem da vitrine
+    const sugestoes = (
+      await app.inject({ method: 'GET', url: '/api/catalogo/sugestoes?limite=5', headers: { authorization: `Bearer ${res.json().token}` } })
+    ).json();
+    expect(sugestoes.total).toBe(70);
+    expect(sugestoes.itens.map((i: { nome: string }) => i.nome)).toEqual(['Produto 1', 'Produto 2', 'Produto 3', 'Produto 4', 'Produto 5']);
   });
 
   it('sem marcas escolhidas, cria a conta vazia como antes', async () => {
@@ -239,6 +241,6 @@ describe('Cadastro já com os produtos mais vendidos', () => {
       payload: { nome_negocio: 'Revenda Vazia', nome: 'Cris', usuario: 'teste.vitrine.cris', pin: '2580' }
     });
     expect(res.statusCode).toBe(201);
-    expect(res.json().produtos_iniciais).toEqual({});
+    expect(res.json().marcas_iniciais).toEqual([]);
   });
 });

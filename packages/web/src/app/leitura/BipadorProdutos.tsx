@@ -9,6 +9,7 @@ import type { ProdutoDTO } from '../../types/produto';
 import { PesquisaOnline, type DadosOnline } from './PesquisaOnline';
 
 interface Sugestao {
+  referencia_id: string;
   marca_nome: string;
   nome: string;
   variante: string | null;
@@ -106,23 +107,11 @@ export function BipadorProdutos({ produtos, onProduto, onProdutoCadastrado }: Pr
 
   const usarSugestao = async (s: Sugestao) => {
     try {
-      const marcas = await apiFetch<Array<{ id: string; nome: string }>>('/marcas', token);
-      const marca = marcas.find((m) => normalizarTexto(m.nome) === normalizarTexto(s.marca_nome));
-      const produto = await apiFetch<ProdutoDTO>('/produtos', token, {
-        method: 'POST',
-        body: JSON.stringify({
-          marca_id: marca?.id ?? null,
-          nome: s.nome,
-          variante: s.variante,
-          codigo_barras: s.codigo_barras,
-          codigo_revista: s.codigo_revista,
-          imagem_url: s.imagem_url ?? null,
-          preco_venda_centavos: s.preco_sugerido_centavos
-        })
-      });
+      // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar
+      const produto = await apiFetch<ProdutoDTO>(`/catalogo/sugestoes/${s.referencia_id}/usar`, token, { method: 'POST' });
       setSugestao(null);
       setCodigoDesconhecido(null);
-      setMensagem({ texto: `Cadastrado: ${produto.nome}${marca ? '' : ' (sem marca: adicione a marca em Marcas e catálogos)'}`, tom: 'ok' });
+      setMensagem({ texto: `Cadastrado: ${produto.nome}`, tom: 'ok' });
       onProdutoCadastrado(produto);
     } catch (e) {
       setMensagem({ texto: (e as Error).message, tom: 'alerta' });

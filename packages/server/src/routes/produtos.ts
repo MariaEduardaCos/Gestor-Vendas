@@ -11,22 +11,11 @@ import {
   type ProvenienciaCusto
 } from '@consultorasync/core';
 import { consultarCodigoOnline, consultaOnlineDisponivel, FontesIndisponiveis, imagemSegura } from '../services/consulta-online.js';
+import { infoCiclo } from '../services/produto-dto.js';
 
 /** Limite diário de pesquisas online novas por operação (as fontes gratuitas têm cota pequena). */
 const LIMITE_PESQUISAS_DIA = 40;
 const pesquisasDoDia = new Map<string, { dia: string; quantidade: number }>();
-
-/**
- * Situação do produto frente ao catálogo da marca: "fora do ciclo" quando veio de um catálogo
- * anterior e não apareceu no último carregado (produto cadastrado à mão não é marcado).
- */
-function infoCiclo(p: { ciclo_catalogo: string | null; marca?: { catalogo_ciclo: string | null } | null }) {
-  const cicloMarca = p.marca?.catalogo_ciclo ?? null;
-  return {
-    ciclo_catalogo: p.ciclo_catalogo,
-    fora_do_ciclo: !!(p.ciclo_catalogo && cicloMarca && p.ciclo_catalogo !== cicloMarca)
-  };
-}
 
 /** Filtro do Prisma para um código digitado: de barras (formas equivalentes) ou da revista. */
 function filtroPorCodigo(entrada: string) {

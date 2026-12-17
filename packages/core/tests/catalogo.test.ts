@@ -95,3 +95,27 @@ describe('chaveProdutoCatalogo', () => {
     );
   });
 });
+
+describe('acharProdutoDaLinha', () => {
+  const existentes = [
+    { id: 'a', nome: 'Hidratante Tododia', variante: 'Algodão 400ml', codigoBarras: '7891033000011', codigoRevista: null },
+    { id: 'b', nome: 'Kaiak', variante: null, codigoBarras: null, codigoRevista: '71612' },
+    { id: 'c', nome: 'Óleo Ekos', variante: 'Castanha', codigoBarras: null, codigoRevista: null }
+  ];
+
+  it('reconhece pelo código de barras, mesmo em outra forma equivalente', async () => {
+    const { acharProdutoDaLinha } = await import('../src/domain/catalogo.js');
+    expect(acharProdutoDaLinha(existentes, { codigoBarras: '07891033000011', nome: 'outro nome', variante: null })?.id).toBe('a');
+  });
+
+  it('depois pelo código da revista e, sem códigos, por nome e variante sem acento', async () => {
+    const { acharProdutoDaLinha } = await import('../src/domain/catalogo.js');
+    expect(acharProdutoDaLinha(existentes, { codigoBarras: null, codigoRevista: '71612', nome: 'Kaiak Clássico', variante: null })?.id).toBe('b');
+    expect(acharProdutoDaLinha(existentes, { codigoBarras: null, nome: 'oleo ekos', variante: 'CASTANHA' })?.id).toBe('c');
+  });
+
+  it('sem correspondência devolve null', async () => {
+    const { acharProdutoDaLinha } = await import('../src/domain/catalogo.js');
+    expect(acharProdutoDaLinha(existentes, { codigoBarras: '7890000000000', codigoRevista: '99999', nome: 'Novo', variante: null })).toBeNull();
+  });
+});

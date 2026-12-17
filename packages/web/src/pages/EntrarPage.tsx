@@ -229,7 +229,7 @@ export function EntrarPage() {
               </div>
               {marcasDisponiveis.length > 0 && (
                 <fieldset className="flex flex-col gap-1.5">
-                  <legend className="text-label-strong">Já começar com os produtos mais vendidos de:</legend>
+                  <legend className="text-label-strong">Quais marcas você revende?</legend>
                   <div className="flex flex-wrap gap-2 mt-1">
                     {marcasDisponiveis.map(({ marca, produtos }) => {
                       const marcada = marcasEscolhidas.includes(marca);
@@ -248,13 +248,14 @@ export function EntrarPage() {
                             }
                             className="w-4 h-4 accent-brand-primary"
                           />
-                          {marca} <span className="text-meta text-ink-muted">({produtos})</span>
+                          {marca} <span className="text-meta text-ink-muted">({produtos} produtos)</span>
                         </label>
                       );
                     })}
                   </div>
                   <span className="text-meta text-ink-muted">
-                    Com foto, código e preço da campanha atual. Dá para apagar ou carregar o catálogo inteiro depois.
+                    O catálogo da campanha atual já vem pronto, com foto, código e preço, e se atualiza sozinho a cada
+                    campanha. Dá para mudar as marcas depois.
                   </span>
                 </fieldset>
               )}
@@ -263,7 +264,7 @@ export function EntrarPage() {
                 disabled={enviando}
                 className="min-h-touch-target rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse font-semibold disabled:opacity-60"
               >
-                {enviando ? (marcasEscolhidas.length > 0 ? 'Criando e carregando produtos…' : 'Criando…') : 'Criar conta e entrar'}
+                {enviando ? 'Criando…' : 'Criar conta e entrar'}
               </button>
             </form>
           )}

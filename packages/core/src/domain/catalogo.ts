@@ -13,7 +13,7 @@
  *   mas ficam com o ciclo antigo e aparecem como "fora do ciclo atual".
  */
 
-import { classificarCodigo } from './codigo-produto.js';
+import { classificarCodigo, variantesCodigoBarras } from './codigo-produto.js';
 
 export interface LinhaCatalogo {
   codigoBarras: string | null;
@@ -186,4 +186,26 @@ export function planejarImportacaoCatalogo(existentes: ProdutoCatalogoExistente[
 /** Chave estável do produto no catálogo compartilhado: o código, ou nome|variante normalizados. */
 export function chaveProdutoCatalogo(linha: Pick<LinhaCatalogo, 'codigoBarras' | 'nome' | 'variante'>): string {
   return linha.codigoBarras ? `cod:${linha.codigoBarras}` : `nome:${chaveNome(linha.nome, linha.variante)}`;
+}
+
+/**
+ * Produto já cadastrado que corresponde a um item do catálogo, pela mesma regra da importação:
+ * código de barras (em qualquer forma equivalente), depois código da revista e, por último,
+ * nome + variante normalizados. Sem correspondência, devolve null.
+ */
+export function acharProdutoDaLinha<T extends Omit<ProdutoCatalogoExistente, 'precoVendaCentavos'>>(
+  existentes: T[],
+  linha: Pick<LinhaCatalogo, 'codigoBarras' | 'codigoRevista' | 'nome' | 'variante'>
+): T | null {
+  if (linha.codigoBarras) {
+    const formas = variantesCodigoBarras(linha.codigoBarras);
+    const porCodigo = existentes.find((p) => !!p.codigoBarras && formas.includes(p.codigoBarras));
+    if (porCodigo) return porCodigo;
+  }
+  if (linha.codigoRevista) {
+    const porRevista = existentes.find((p) => p.codigoRevista === linha.codigoRevista);
+    if (porRevista) return porRevista;
+  }
+  const chave = chaveNome(linha.nome, linha.variante);
+  return existentes.find((p) => chaveNome(p.nome, p.variante) === chave) ?? null;
 }

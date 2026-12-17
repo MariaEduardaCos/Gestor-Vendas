@@ -4,6 +4,7 @@ import type { EstoqueDTO } from '../types/estoque';
 import { ProdutoModal } from './ProdutoModal';
 import { MarcasModal } from './MarcasModal';
 import { EstoqueInicialModal } from './EstoqueInicialModal';
+import { NovoProdutoModal } from './NovoProdutoModal';
 
 interface ProdutosViewProps {
   sessionToken?: string;
@@ -23,6 +24,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
   const [marcasModalAberto, setMarcasModalAberto] = useState(false);
   const [estoqueModalAberto, setEstoqueModalAberto] = useState(false);
   const [produtoParaEstoque, setProdutoParaEstoque] = useState<ProdutoDTO | null>(null);
+  const [novoProdutoAberto, setNovoProdutoAberto] = useState(false);
 
   // Carrega produtos do catálogo
   const carregarProdutos = async (termo = '') => {
@@ -137,10 +139,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
 
             <button
               type="button"
-              onClick={() => {
-                setProdutoParaEditar(null);
-                setProdutoModalAberto(true);
-              }}
+              onClick={() => setNovoProdutoAberto(true)}
               className="flex-1 sm:flex-none min-h-touch-target px-4 bg-brand-primary hover:bg-brand-hover text-ink-inverse font-bold text-label-strong rounded-md flex items-center justify-center gap-2 shadow-sm transition-colors"
             >
               <span>+</span> Novo Produto
@@ -193,17 +192,14 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
           <p className="text-body-md text-ink-secondary max-w-sm">
             {busca.trim()
               ? `Não encontramos nenhum item com o termo "${busca}".`
-              : 'Você ainda não cadastrou produtos. Cadastre seus hidratantes, perfumes e cosméticos com suas variantes para começar!'}
+              : 'O catálogo da campanha das suas marcas já está pronto: escolha os produtos que você tem e informe o estoque.'}
           </p>
           <button
             type="button"
-            onClick={() => {
-              setProdutoParaEditar(null);
-              setProdutoModalAberto(true);
-            }}
+            onClick={() => setNovoProdutoAberto(true)}
             className="min-h-touch-target px-6 bg-brand-primary text-ink-inverse font-bold text-label-strong rounded-md mt-2 shadow-sm"
           >
-            + Cadastrar Primeiro Produto
+            + Escolher no catálogo
           </button>
         </div>
       ) : (
@@ -393,6 +389,23 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
         onAbrirGerenciadorMarcas={() => {
           setProdutoModalAberto(false);
           setMarcasModalAberto(true);
+        }}
+      />
+
+      {/* Novo produto: catálogo das marcas primeiro; depois de escolher, já pede o estoque */}
+      <NovoProdutoModal
+        isOpen={novoProdutoAberto}
+        onClose={() => setNovoProdutoAberto(false)}
+        onEscolhido={(produto) => {
+          setNovoProdutoAberto(false);
+          carregarProdutos(busca);
+          setProdutoParaEstoque(produto);
+          setEstoqueModalAberto(true);
+        }}
+        onCriarManual={() => {
+          setNovoProdutoAberto(false);
+          setProdutoParaEditar(null);
+          setProdutoModalAberto(true);
         }}
       />
 

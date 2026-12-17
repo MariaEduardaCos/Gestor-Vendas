@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
-import { carregarProdutosIniciais, marcasIniciaisDisponiveis } from '../services/produtos-iniciais.js';
+import { criarMarcasIniciais, marcasIniciaisDisponiveis } from '../services/marcas-iniciais.js';
 import { createProblemDetails, gerarUuidV7 } from '@consultorasync/core';
 import { createSessionToken } from '../plugins/session.js';
 import { modoDesenvolvimento } from '../config.js';
@@ -104,7 +104,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
   /** O que a tela de entrada precisa saber antes do login. */
   fastify.get('/api/auth/config', async () => ({
     modo_desenvolvimento: modoDesenvolvimento(),
-    /** Marcas cujos produtos mais vendidos podem entrar já no cadastro. */
+    /** Marcas com catálogo da campanha pronto, para escolher no cadastro. */
     marcas_iniciais: await marcasIniciaisDisponiveis(fastify.prisma)
   }));
 
@@ -135,17 +135,18 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       const operador = await fastify.prisma.operador.create({
         data: { id: gerarUuidV7(), operacao_id: operacao.id, nome, usuario, pin_hash: hashPin(pin), ativo: true }
       });
-      // Produtos mais vendidos das marcas escolhidas. Se falhar, a conta continua criada (dá para carregar depois).
-      const marcasIniciais = Array.isArray(request.body?.marcas_iniciais)
-        ? request.body!.marcas_iniciais!.filter((m): m is string => typeof m === 'string').slice(0, 10)
+      // Marcas que ela revende: o catálogo delas aparece pronto (catálogo virtual), sem copiar produtos.
+      // Se falhar, a conta continua criada (dá para adicionar as marcas depois).
+      const escolhidas = Array.isArray(request.body?.marcas_iniciais)
+        ? request.body!.marcas_iniciais!.filter((m): m is string => typeof m === 'string').slice(0, 20)
         : [];
-      let produtosIniciais: Record<string, number> = {};
+      let marcasIniciais: string[] = [];
       try {
-        produtosIniciais = await carregarProdutosIniciais(fastify.prisma, operacao.id, marcasIniciais);
+        marcasIniciais = await criarMarcasIniciais(fastify.prisma, operacao.id, escolhidas);
       } catch (e) {
-        request.log.error(e, 'Falha ao carregar produtos iniciais do cadastro');
+        request.log.error(e, 'Falha ao criar as marcas escolhidas no cadastro');
       }
-      return reply.status(201).send({ ...respostaSessao(operacao, operador), produtos_iniciais: produtosIniciais });
+      return reply.status(201).send({ ...respostaSessao(operacao, operador), marcas_iniciais: marcasIniciais });
     }
   );
 

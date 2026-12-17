@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import type { MarcaDTO, ProdutoDTO } from '../types/produto';
 import { EspelhoPedido, type LinhaEspelho } from './EspelhoPedido';
 import { FotoProduto } from './FotoProduto';
+import { CatalogoSugestoes } from '../app/catalogo/CatalogoSugestoes';
 
 interface CompraMarcaModalProps {
   isOpen: boolean;
@@ -53,6 +54,8 @@ export function CompraMarcaModal({
   const [produtosMarca, setProdutosMarca] = useState<ProdutoDTO[]>([]);
   const [itensProntaEntrega, setItensProntaEntrega] = useState<ItemProntaEntrega[]>([]);
   const [produtoBusca, setProdutoBusca] = useState('');
+  /** Mostrar o catálogo da campanha da marca (produtos que ela ainda não tem). */
+  const [verCatalogo, setVerCatalogo] = useState(false);
 
   // Estados de envio e resultado
   const [salvando, setSalvando] = useState(false);
@@ -86,6 +89,7 @@ export function CompraMarcaModal({
 
   // Ao trocar de marca, recarregar pendências e catálogo de produtos da marca
   useEffect(() => {
+    setVerCatalogo(false);
     if (marcaSelecionadaId) {
       carregarPendenciasEMarcaProdutos(marcaSelecionadaId);
     } else {
@@ -522,6 +526,38 @@ export function CompraMarcaModal({
                         </div>
                       ))}
                   </div>
+                )}
+
+                {/* Catálogo da campanha da marca: pedir à marca algo que ela ainda não tem cadastrado */}
+                {verCatalogo ? (
+                  <div className="border border-border-hairline rounded-lg p-2 bg-surface-raised">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-meta font-semibold text-ink-secondary">Catálogo da campanha · toque para adicionar</span>
+                      <button
+                        type="button"
+                        onClick={() => setVerCatalogo(false)}
+                        className="min-h-[36px] px-2 text-meta font-semibold text-ink-secondary"
+                      >
+                        Fechar
+                      </button>
+                    </div>
+                    <CatalogoSugestoes
+                      marcaId={marcaSelecionadaId}
+                      classeLista="max-h-56"
+                      onEscolher={(prod) => {
+                        setProdutosMarca((atuais) => (atuais.some((p) => p.id === prod.id) ? atuais : [...atuais, prod]));
+                        handleAdicionarProntaEntrega(prod);
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setVerCatalogo(true)}
+                    className="min-h-touch-target rounded-md border border-dashed border-brand-primary text-brand-primary text-meta font-semibold hover:bg-brand-subtle"
+                  >
+                    Escolher no catálogo da campanha da marca
+                  </button>
                 )}
 
                 {/* Lista de itens para pronta-entrega já selecionados */}

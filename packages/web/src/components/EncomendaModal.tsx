@@ -1,6 +1,7 @@
 import { FotoProduto } from './FotoProduto';
 import { useState, useEffect } from 'react';
 import { BipadorProdutos } from '../app/leitura/BipadorProdutos';
+import { CatalogoSugestoes } from '../app/catalogo/CatalogoSugestoes';
 import type { ProdutoDTO } from '../types/produto';
 
 interface EncomendaModalProps {
@@ -29,6 +30,8 @@ export function EncomendaModal({
   const [marcaFiltro, setMarcaFiltro] = useState<string | null>(null);
   const [carregandoProdutos, setCarregandoProdutos] = useState(false);
   const [termoBusca, setTermoBusca] = useState('');
+  /** Escolher entre os produtos que ela já tem ou no catálogo da campanha das marcas. */
+  const [fonte, setFonte] = useState<'meus' | 'catalogo'>('meus');
   const [descricao, setDescricao] = useState('');
   const [itens, setItens] = useState<ItemSelecionado[]>([]);
   const [salvando, setSalvando] = useState(false);
@@ -63,8 +66,10 @@ export function EncomendaModal({
       }
       const res = await fetch(`${apiBaseUrl}/produtos`, { headers });
       if (res.ok) {
-        const data = await res.json();
+        const data: ProdutoDTO[] = await res.json();
         setProdutosCatalogo(data);
+        // Conta sem produtos ainda: começa pelo catálogo das marcas
+        setFonte(data.length === 0 ? 'catalogo' : 'meus');
       } else {
         setErro('Não foi possível carregar o catálogo de produtos.');
       }
@@ -334,10 +339,31 @@ export function EncomendaModal({
               produtos={produtosCatalogo}
               onProduto={handleAdicionarProduto}
               onProdutoCadastrado={(prod) => {
-                setProdutosCatalogo((atuais) => [...atuais, prod]);
+                setProdutosCatalogo((atuais) => (atuais.some((p) => p.id === prod.id) ? atuais : [...atuais, prod]));
                 handleAdicionarProduto(prod);
               }}
             />
+            <div className="grid grid-cols-2 gap-1 p-1 mb-2 rounded-lg bg-surface-sunken" role="tablist" aria-label="De onde escolher">
+              {([
+                ['meus', 'Meus produtos'],
+                ['catalogo', 'Catálogo das marcas']
+              ] as const).map(([valor, rotulo]) => (
+                <button
+                  key={valor}
+                  type="button"
+                  role="tab"
+                  aria-selected={fonte === valor}
+                  onClick={() => setFonte(valor)}
+                  className={`min-h-[40px] rounded-md text-meta font-semibold ${
+                    fonte === valor ? 'bg-surface-raised text-ink-primary shadow-sm' : 'text-ink-secondary'
+                  }`}
+                >
+                  {rotulo}
+                </button>
+              ))}
+            </div>
+            {fonte === 'meus' ? (
+            <>
             {marcasDoCatalogo.length > 1 && (
               <div className="flex gap-1.5 overflow-x-auto pb-2" role="group" aria-label="Filtrar por marca">
                 {[null, ...marcasDoCatalogo].map((m) => (
@@ -399,6 +425,16 @@ export function EncomendaModal({
                   );
                 })}
               </div>
+            )}
+            </>
+            ) : (
+              <CatalogoSugestoes
+                classeLista="max-h-64"
+                onEscolher={(prod) => {
+                  setProdutosCatalogo((atuais) => (atuais.some((p) => p.id === prod.id) ? atuais : [...atuais, prod]));
+                  handleAdicionarProduto(prod);
+                }}
+              />
             )}
           </div>
         </div>
