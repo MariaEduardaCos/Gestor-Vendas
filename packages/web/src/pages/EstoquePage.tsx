@@ -1,21 +1,46 @@
 import { useState } from 'react';
 import { useApiGet } from '../lib/api';
 import { useSessao } from '../app/SessaoContext';
-import { CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Tabela } from '../layout/ui';
+import { Botao, CabecalhoPagina, Cartao, EstadoCarregamento, Filtros } from '../layout/ui';
 import { ProdutosView } from '../components/ProdutosView';
+import { FotoProduto } from '../components/FotoProduto';
+import { NovoProdutoModal } from '../components/NovoProdutoModal';
+import { ProdutoModal } from '../components/ProdutoModal';
+import { AdicionarEstoqueModal, type ProdutoParaEstoque } from '../components/AdicionarEstoqueModal';
+import { EstoqueInicialModal } from '../components/EstoqueInicialModal';
 import type { EstoqueLinha } from '../types/gestao';
 
 type Aba = 'quantidades' | 'catalogo';
 
-function Numero({ valor, cor }: { valor: number; cor: string }) {
-  return <span className={`tabular-nums font-semibold ${valor === 0 ? 'text-ink-muted' : cor}`}>{valor}</span>;
+function Contador({ valor, rotulo, cor }: { valor: number; rotulo: string; cor: string }) {
+  return (
+    <div className="flex flex-col items-center min-w-[64px]">
+      <span className={`text-title-md tabular-nums font-bold ${valor === 0 ? 'text-ink-muted' : cor}`}>{valor}</span>
+      <span className="text-[11px] leading-tight text-ink-secondary text-center">{rotulo}</span>
+    </div>
+  );
+}
+
+function paraProduto(e: EstoqueLinha): ProdutoParaEstoque {
+  return {
+    id: e.produto_id,
+    nome: e.produto_nome,
+    variante: e.produto_variante,
+    imagem_url: e.produto_imagem_url,
+    marca_nome: e.marca_nome
+  };
 }
 
 export function EstoquePage() {
-  const { token, versaoDados } = useSessao();
+  const { token, versaoDados, notificarAlteracao } = useSessao();
   const [aba, setAba] = useState<Aba>('quantidades');
   const [busca, setBusca] = useState('');
   const { dados, carregando, erro } = useApiGet<EstoqueLinha[]>('/estoque');
+
+  const [escolhendoProduto, setEscolhendoProduto] = useState(false);
+  const [cadastroManual, setCadastroManual] = useState(false);
+  const [paraAdicionar, setParaAdicionar] = useState<ProdutoParaEstoque | null>(null);
+  const [paraCorrigir, setParaCorrigir] = useState<EstoqueLinha | null>(null);
 
   const termo = busca.trim().toLowerCase();
   const lista = (dados ?? []).filter(
@@ -23,18 +48,25 @@ export function EstoquePage() {
       !termo ||
       e.produto_nome.toLowerCase().includes(termo) ||
       (e.produto_variante ?? '').toLowerCase().includes(termo) ||
-      (e.produto_codigo_barras ?? '').includes(termo)
+      (e.marca_nome ?? '').toLowerCase().includes(termo) ||
+      (e.produto_codigo_barras ?? '').includes(termo) ||
+      (e.produto_codigo_revista ?? '').includes(termo)
   );
+  const presentesDe = (produtoId: string) => dados?.find((e) => e.produto_id === produtoId)?.presentes ?? 0;
 
   return (
     <>
-      <CabecalhoPagina titulo="Estoque e produtos" descricao="Quanto você tem em casa, quanto já é de clientes e o que está para chegar." />
+      <CabecalhoPagina
+        titulo="Estoque e produtos"
+        descricao="Quanto você tem em casa, quanto já é de clientes e o que está para chegar."
+        acoes={<Botao onClick={() => setEscolhendoProduto(true)}>+ Adicionar ao estoque</Botao>}
+      />
       <div className="mb-4">
         <Filtros<Aba>
           valor={aba}
           onChange={setAba}
           opcoes={[
-            { valor: 'quantidades', rotulo: 'Quantidades' },
+            { valor: 'quantidades', rotulo: 'O que tenho' },
             { valor: 'catalogo', rotulo: 'Catálogo, preços e marcas' }
           ]}
         />
@@ -48,7 +80,7 @@ export function EstoquePage() {
             type="search"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar produto, variante ou código"
+            placeholder="Buscar por nome, marca ou código"
             className="w-full md:max-w-md min-h-touch-target px-3 mb-4 rounded-md border border-border-strong bg-surface-raised text-body-md"
           />
           <Cartao>
@@ -56,24 +88,118 @@ export function EstoquePage() {
               carregando={carregando}
               erro={erro}
               vazio={lista.length === 0}
-              mensagemVazio="Nenhum produto com estoque. Lance o estoque inicial pelo catálogo ou confira uma caixa."
+              mensagemVazio={
+                termo
+                  ? 'Nenhum produto com esse nome no seu estoque.'
+                  : 'Seu estoque está vazio. Toque em "+ Adicionar ao estoque" e escolha o produto no catálogo da sua marca.'
+              }
             >
-              <Tabela
-                linhas={lista}
-                chave={(e) => e.id}
-                colunas={[
-                  { titulo: 'Produto', render: (e) => `${e.produto_nome}${e.produto_variante ? ` — ${e.produto_variante}` : ''}` },
-                  { titulo: 'Marca', render: (e) => e.marca_nome ?? '—', soComputador: true },
-                  { titulo: 'Em casa', alinhar: 'direita', render: (e) => <Numero valor={e.presentes} cor="text-ink-primary" /> },
-                  { titulo: 'Separados p/ clientes', alinhar: 'direita', render: (e) => <Numero valor={e.reservados} cor="text-status-reserved" /> },
-                  { titulo: 'Pronta-entrega', alinhar: 'direita', render: (e) => <Numero valor={e.pronta_entrega} cor="text-status-available" /> },
-                  { titulo: 'A chegar', alinhar: 'direita', render: (e) => <Numero valor={e.aguardando_fabrica} cor="text-status-waiting" /> }
-                ]}
-              />
+              <ul className="divide-y divide-border-hairline">
+                {lista.map((e) => (
+                  <li key={e.id} className="p-3 md:p-4 flex flex-col md:flex-row md:items-center gap-3">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <FotoProduto url={e.produto_imagem_url} />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-ink-primary truncate">
+                          {e.produto_nome}
+                          {e.produto_variante && <span className="font-normal text-ink-secondary"> — {e.produto_variante}</span>}
+                        </p>
+                        <p className="text-meta text-ink-muted truncate">
+                          {[e.marca_nome, e.produto_codigo_revista && `cód. ${e.produto_codigo_revista}`].filter(Boolean).join(' · ') || '—'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between md:justify-end gap-1 md:gap-3">
+                      <Contador valor={e.presentes} rotulo="em casa" cor="text-ink-primary" />
+                      <Contador valor={e.reservados} rotulo="de clientes" cor="text-status-reserved" />
+                      <Contador valor={e.pronta_entrega} rotulo="livres" cor="text-status-available" />
+                      <Contador valor={e.aguardando_fabrica} rotulo="a chegar" cor="text-status-waiting" />
+                    </div>
+
+                    <div className="flex gap-2 md:w-auto">
+                      <button
+                        type="button"
+                        onClick={() => setParaAdicionar(paraProduto(e))}
+                        className="flex-1 md:flex-none min-h-touch-target px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong"
+                        aria-label={`Adicionar unidades de ${e.produto_nome}`}
+                      >
+                        + Unidades
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setParaCorrigir(e)}
+                        className="flex-1 md:flex-none min-h-touch-target px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-ink-primary text-label-strong"
+                      >
+                        Corrigir
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </EstadoCarregamento>
           </Cartao>
         </>
       )}
+
+      <NovoProdutoModal
+        isOpen={escolhendoProduto}
+        onClose={() => setEscolhendoProduto(false)}
+        onEscolhido={(produto) => {
+          setEscolhendoProduto(false);
+          setParaAdicionar({
+            id: produto.id,
+            nome: produto.nome,
+            variante: produto.variante,
+            imagem_url: produto.imagem_url,
+            marca_nome: produto.marca_nome,
+            custo_centavos: produto.custo_centavos
+          });
+        }}
+        onCriarManual={() => {
+          setEscolhendoProduto(false);
+          setCadastroManual(true);
+        }}
+      />
+
+      <ProdutoModal
+        isOpen={cadastroManual}
+        produtoParaEditar={null}
+        onClose={() => setCadastroManual(false)}
+        sessionToken={token ?? undefined}
+        onProdutoSalvo={(produto) => {
+          setCadastroManual(false);
+          notificarAlteracao();
+          if (produto) {
+            setParaAdicionar({
+              id: produto.id,
+              nome: produto.nome,
+              variante: produto.variante,
+              imagem_url: produto.imagem_url,
+              marca_nome: produto.marca_nome,
+              custo_centavos: produto.custo_centavos
+            });
+          }
+        }}
+      />
+
+      <AdicionarEstoqueModal
+        isOpen={paraAdicionar !== null}
+        produto={paraAdicionar}
+        presentesAtuais={paraAdicionar ? presentesDe(paraAdicionar.id) : 0}
+        sessionToken={token ?? undefined}
+        onClose={() => setParaAdicionar(null)}
+        onAdicionado={notificarAlteracao}
+      />
+
+      <EstoqueInicialModal
+        isOpen={paraCorrigir !== null}
+        produto={paraCorrigir ? { id: paraCorrigir.produto_id, nome: paraCorrigir.produto_nome, variante: paraCorrigir.produto_variante } : null}
+        estoqueAtual={paraCorrigir}
+        onClose={() => setParaCorrigir(null)}
+        onEstoqueAtualizado={notificarAlteracao}
+        sessionToken={token ?? undefined}
+      />
     </>
   );
 }

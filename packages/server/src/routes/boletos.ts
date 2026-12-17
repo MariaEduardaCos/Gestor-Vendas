@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { gerarUuidV7, createProblemDetails } from '@consultorasync/core';
+import { gerarUuidV7, createProblemDetails, lerCodigoBoleto } from '@consultorasync/core';
 
 interface BoletoBody {
   descricao?: string;
@@ -10,12 +10,14 @@ interface BoletoBody {
   compra_id?: string | null;
 }
 
-/** Linha digitável (47 ou 48 dígitos) ou código de barras do boleto (44). Aceita com pontos e espaços. */
-function limparLinhaDigitavel(valor: unknown): string | null | 'INVALIDA' {
-  if (valor === null || valor === undefined || String(valor).trim() === '') return null;
-  const digitos = String(valor).replace(/[\s.\-]/g, '');
-  if (!/^\d+$/.test(digitos) || ![44, 47, 48].includes(digitos.length)) return 'INVALIDA';
-  return digitos;
+/**
+ * Linha digitável (47 ou 48 números) ou código de barras lido pela câmera (44), com ou sem pontos.
+ * Confere os dígitos verificadores e guarda sempre a linha digitável, que é o que se cola no app do banco.
+ */
+function lerLinhaDigitavel(valor: unknown, hoje: string): { linha: string | null } | { erro: string } {
+  if (valor === null || valor === undefined || String(valor).trim() === '') return { linha: null };
+  const lido = lerCodigoBoleto(String(valor), hoje);
+  return lido.ok ? { linha: lido.boleto.linhaDigitavel } : { erro: lido.motivo };
 }
 
 function lerVencimento(valor: unknown): Date | null {
@@ -69,9 +71,9 @@ export const boletosRoutes: FastifyPluginAsync = async (fastify) => {
       dados.vencimento = d;
     }
     if (body.linha_digitavel !== undefined) {
-      const linha = limparLinhaDigitavel(body.linha_digitavel);
-      if (linha === 'INVALIDA') return { erro: 'A linha digitável deve ter 47 ou 48 números (ou 44 do código de barras).' };
-      dados.linha_digitavel = linha;
+      const lida = lerLinhaDigitavel(body.linha_digitavel, hojeLocal());
+      if ('erro' in lida) return { erro: lida.erro };
+      dados.linha_digitavel = lida.linha;
     }
     if (body.compra_id !== undefined) {
       if (body.compra_id) {

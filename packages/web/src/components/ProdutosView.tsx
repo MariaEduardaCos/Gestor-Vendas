@@ -5,6 +5,7 @@ import { ProdutoModal } from './ProdutoModal';
 import { MarcasModal } from './MarcasModal';
 import { EstoqueInicialModal } from './EstoqueInicialModal';
 import { NovoProdutoModal } from './NovoProdutoModal';
+import { AdicionarEstoqueModal } from './AdicionarEstoqueModal';
 
 interface ProdutosViewProps {
   sessionToken?: string;
@@ -25,6 +26,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
   const [estoqueModalAberto, setEstoqueModalAberto] = useState(false);
   const [produtoParaEstoque, setProdutoParaEstoque] = useState<ProdutoDTO | null>(null);
   const [novoProdutoAberto, setNovoProdutoAberto] = useState(false);
+  const [produtoParaAdicionar, setProdutoParaAdicionar] = useState<ProdutoDTO | null>(null);
 
   // Carrega produtos do catálogo
   const carregarProdutos = async (termo = '') => {
@@ -296,43 +298,55 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                           title="Unidades físicas presentes na estante (Presentes = Reservados + ProntaEntrega)"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-status-available" />
-                          {est?.presentes ?? 0} Presentes
+                          {est?.presentes ?? 0} em casa
                         </span>
                         <span
                           className="inline-flex items-center gap-1 bg-status-reserved-bg text-status-reserved border border-status-reserved/30 text-xs font-semibold px-2.5 py-0.5 rounded-full"
                           title="Unidades reservadas para encomendas de clientes"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-status-reserved" />
-                          {est?.reservados ?? 0} Reservados
+                          {est?.reservados ?? 0} separadas
                         </span>
                         <span
                           className="inline-flex items-center gap-1 bg-status-available-bg/60 text-status-available border border-status-available/20 text-xs font-semibold px-2.5 py-0.5 rounded-full"
                           title="Unidades prontas para entrega ou venda imediata"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-status-available" />
-                          {est?.pronta_entrega ?? 0} Pronta-Entrega
+                          {est?.pronta_entrega ?? 0} livres
                         </span>
                         <span
                           className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold px-2.5 py-0.5 rounded-full"
                           title="Unidades pedidas à marca ou encomendadas aguardando entrega da fábrica"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                          {est?.aguardando_fabrica ?? 0} Aguardando Fábrica
+                          {est?.aguardando_fabrica ?? 0} a chegar
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProdutoParaEstoque(p);
-                          setEstoqueModalAberto(true);
-                        }}
-                        className="w-full sm:w-auto min-h-touch-target px-3.5 py-1.5 bg-surface-raised hover:bg-surface-sunken border border-border-strong text-ink-primary font-semibold text-meta rounded-md flex items-center justify-center gap-1.5 shadow-2xs transition-colors"
-                        title="Lançar ou atualizar contagem de estoque inicial"
-                      >
-                        <span>📦</span>
-                        <span>{est ? 'Contagem Física' : 'Lançar Estoque Inicial'}</span>
-                      </button>
+                      <div className="flex gap-2 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={() => setProdutoParaAdicionar(p)}
+                          className="flex-1 sm:flex-none min-h-touch-target px-3.5 py-1.5 bg-brand-primary hover:bg-brand-hover text-ink-inverse font-semibold text-meta rounded-md flex items-center justify-center gap-1.5 shadow-2xs transition-colors"
+                          title="Somar unidades que chegaram"
+                        >
+                          <span aria-hidden>+</span>
+                          <span>Adicionar unidades</span>
+                        </button>
+                        {est && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProdutoParaEstoque(p);
+                              setEstoqueModalAberto(true);
+                            }}
+                            className="flex-1 sm:flex-none min-h-touch-target px-3.5 py-1.5 bg-surface-raised hover:bg-surface-sunken border border-border-strong text-ink-primary font-semibold text-meta rounded-md flex items-center justify-center shadow-2xs transition-colors"
+                            title="Contou e deu diferente? Corrija aqui"
+                          >
+                            Corrigir contagem
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })()}
@@ -399,8 +413,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
         onEscolhido={(produto) => {
           setNovoProdutoAberto(false);
           carregarProdutos(busca);
-          setProdutoParaEstoque(produto);
-          setEstoqueModalAberto(true);
+          setProdutoParaAdicionar(produto);
         }}
         onCriarManual={() => {
           setNovoProdutoAberto(false);
@@ -419,7 +432,19 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
         }}
       />
 
-      {/* Modal de Estoque Inicial */}
+      <AdicionarEstoqueModal
+        isOpen={produtoParaAdicionar !== null}
+        produto={produtoParaAdicionar}
+        presentesAtuais={produtoParaAdicionar ? estoqueMap[produtoParaAdicionar.id]?.presentes ?? 0 : 0}
+        sessionToken={sessionToken}
+        onClose={() => setProdutoParaAdicionar(null)}
+        onAdicionado={() => {
+          carregarEstoque();
+          carregarProdutos(busca);
+        }}
+      />
+
+      {/* Corrigir contagem */}
       <EstoqueInicialModal
         isOpen={estoqueModalAberto}
         produto={produtoParaEstoque}

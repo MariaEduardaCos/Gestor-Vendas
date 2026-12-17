@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import { formatarLinhaDigitavel, hojeNoFuso, lerCodigoBoleto, type BoletoLido } from '@consultorasync/core';
 import { useApiGet, apiFetch, formatarReais, formatarData } from '../lib/api';
 import { useSessao } from '../app/SessaoContext';
 import { Cartao, Indicador } from '../layout/ui';
+import { VisorLeituraHibrido } from '../components/VisorLeituraHibrido';
 
 interface Boleto {
   id: string;
@@ -68,6 +70,8 @@ export function BoletosCartao() {
   const [aviso, setAviso] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [mostrarPagos, setMostrarPagos] = useState(false);
+  const [lendo, setLendo] = useState(false);
+  const [lido, setLido] = useState<BoletoLido | null>(null);
 
   const limpar = () => {
     setDescricao('');
@@ -76,6 +80,24 @@ export function BoletosCartao() {
     setLinha('');
     setMarcaId('');
     setCompraId('');
+    setLendo(false);
+    setLido(null);
+  };
+
+  /** Preenche valor, vencimento e linha a partir do código lido pela câmera, colado ou digitado. */
+  const usarCodigo = (codigo: string, origem: 'camera' | 'campo') => {
+    const r = lerCodigoBoleto(codigo, hojeNoFuso());
+    if (!r.ok) {
+      // No campo, só avisa quando os números já estão completos
+      if (origem === 'camera' || [44, 47, 48].includes(codigo.replace(/\D/g, '').length)) setErro(r.motivo);
+      return;
+    }
+    setErro(null);
+    setLido(r.boleto);
+    setLinha(formatarLinhaDigitavel(r.boleto.linhaDigitavel));
+    if (r.boleto.valorCentavos) setValor((r.boleto.valorCentavos / 100).toFixed(2).replace('.', ','));
+    if (r.boleto.vencimento) setVencimento(r.boleto.vencimento);
+    setLendo(false);
   };
 
   const executar = async (acao: () => Promise<unknown>, mensagem: string) => {
@@ -166,6 +188,40 @@ export function BoletosCartao() {
 
       {aberto && (
         <form onSubmit={salvar} className="mb-5 p-4 rounded-md bg-surface-sunken border border-border-hairline grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Ler o código: a câmera preenche valor, vencimento e linha digitável */}
+          <div className="sm:col-span-2 flex flex-col gap-2">
+            {lendo ? (
+              <div className="p-3 rounded-md bg-surface-raised border border-border-hairline flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-label-strong">Aponte a câmera para o código de barras do boleto</span>
+                  <button type="button" className="text-meta font-semibold text-ink-secondary min-h-[36px] px-2" onClick={() => setLendo(false)}>
+                    Fechar
+                  </button>
+                </div>
+                <span className="text-meta text-ink-muted">Deite o celular, deixe o código inteiro dentro da faixa e com boa luz.</span>
+                <VisorLeituraHibrido modo="boleto" autoStart onCodigoLido={(c) => usarCodigo(c, 'camera')} placeholderManual="Ou cole a linha digitável aqui" />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setErro(null);
+                  setLendo(true);
+                }}
+                className="min-h-touch-target rounded-md border border-dashed border-brand-primary text-brand-primary font-semibold hover:bg-brand-subtle"
+              >
+                Escanear código do boleto
+              </button>
+            )}
+            {lido && (
+              <p role="status" className="p-2 rounded-md bg-status-available-bg text-status-available text-meta">
+                Boleto lido{lido.bancoNome ? ` · ${lido.bancoNome}` : ''}
+                {lido.valorCentavos ? ` · ${formatarReais(lido.valorCentavos)}` : ' · sem valor no código, informe abaixo'}
+                {lido.vencimento ? ` · vence ${lido.vencimento.split('-').reverse().join('/')}` : ' · sem vencimento no código, informe abaixo'}
+                {lido.vencimento && lido.vencimento < hojeNoFuso() ? ' (data já passou: confira)' : ''}. Confira e salve.
+              </p>
+            )}
+          </div>
           <label className="text-meta text-ink-secondary sm:col-span-2">
             Descrição
             <input className={campo} value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex.: Pedido do ciclo 17" maxLength={120} />
@@ -200,7 +256,16 @@ export function BoletosCartao() {
           </label>
           <label className="text-meta text-ink-secondary sm:col-span-2">
             Linha digitável (opcional)
-            <input className={campo} value={linha} onChange={(e) => setLinha(e.target.value)} placeholder="Os 47 números do boleto" inputMode="numeric" />
+            <input
+              className={campo}
+              value={linha}
+              onChange={(e) => {
+                setLinha(e.target.value);
+                usarCodigo(e.target.value, 'campo');
+              }}
+              placeholder="Os 47 números do boleto (preenche valor e vencimento)"
+              inputMode="numeric"
+            />
           </label>
           <div className="sm:col-span-2 flex justify-end gap-2">
             <button type="button" className={botaoSecundario} onClick={() => { limpar(); setAberto(false); setErro(null); }}>Cancelar</button>

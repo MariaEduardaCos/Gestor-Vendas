@@ -248,6 +248,132 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
+  // POST /api/estoque/:produtoId/entrada - Soma unidades à estante (comprou fora do pedido, ganhou, achou)
+  fastify.post<{
+    Params: { produtoId: string };
+    Body: { quantidade: number; custo_unitario_centavos?: number | null; observacao?: string };
+  }>(
+    '/api/estoque/:produtoId/entrada',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const { produtoId } = request.params;
+      const { quantidade, custo_unitario_centavos, observacao } = request.body || ({} as any);
+      const session = request.session!;
+
+      if (typeof quantidade !== 'number' || !Number.isInteger(quantidade) || quantidade <= 0 || quantidade > 9999) {
+        return reply.status(400).type('application/problem+json').send(
+          createProblemDetails(400, 'QUANTIDADE_INVALIDA', 'Quantidade Inválida', 'Informe quantas unidades chegaram (de 1 a 9999).')
+        );
+      }
+      const temCusto = custo_unitario_centavos !== undefined && custo_unitario_centavos !== null;
+      if (
+        temCusto &&
+        (typeof custo_unitario_centavos !== 'number' || !Number.isInteger(custo_unitario_centavos) || custo_unitario_centavos < 0)
+      ) {
+        return reply.status(400).type('application/problem+json').send(
+          createProblemDetails(400, 'CUSTO_INVALIDO', 'Custo Inválido', 'O custo por unidade deve ser um valor em reais maior ou igual a zero.')
+        );
+      }
+
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: produtoId.trim() } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(
+          createProblemDetails(404, 'PRODUTO_NAO_ENCONTRADO', 'Produto Não Encontrado', 'O produto informado não existe nesta operação.')
+        );
+      }
+
+      const existente = await request.tenantPrisma.estoqueItem.findFirst({ where: { produto_id: produto.id } });
+      const item = existente
+        ? new EstoqueItem({
+            id: existente.id,
+            operacaoId: session.operacaoId,
+            produtoId: produto.id,
+            presentes: existente.presentes,
+            reservados: existente.reservados,
+            prontaEntrega: existente.pronta_entrega
+          })
+        : EstoqueItem.criarInicial({ id: gerarUuidV7(), operacaoId: session.operacaoId, produtoId: produto.id, quantidade: 0 });
+      const antes = { presentes: item.presentes, reservados: item.reservados, prontaEntrega: item.prontaEntrega };
+      item.adicionarUnidades(quantidade);
+
+      const detalhes = observacao?.trim() || `${quantidade} unidade(s) adicionada(s) à estante`;
+
+      const estoque = await (request.tenantPrisma as any).$transaction(async (tx: any) => {
+        const ep = existente
+          ? await tx.estoqueItem.update({
+              where: { id: item.id },
+              data: { presentes: item.presentes, reservados: item.reservados, pronta_entrega: item.prontaEntrega }
+            })
+          : await tx.estoqueItem.create({
+              data: {
+                id: item.id,
+                operacao_id: session.operacaoId,
+                produto_id: produto.id,
+                presentes: item.presentes,
+                reservados: item.reservados,
+                pronta_entrega: item.prontaEntrega
+              }
+            });
+
+        await tx.movimentacaoEstoque.create({
+          data: {
+            id: gerarUuidV7(),
+            operacao_id: session.operacaoId,
+            produto_id: produto.id,
+            estoque_item_id: item.id,
+            tipo: 'ENTRADA_MANUAL',
+            quantidade,
+            presentes_anterior: antes.presentes,
+            presentes_posterior: item.presentes,
+            reservados_anterior: antes.reservados,
+            reservados_posterior: item.reservados,
+            pronta_entrega_anterior: antes.prontaEntrega,
+            pronta_entrega_posterior: item.prontaEntrega,
+            compra_id: null,
+            operador_id: session.operadorId,
+            operador_nome: session.operadorNome,
+            detalhes
+          }
+        });
+
+        if (temCusto) {
+          await tx.produto.update({
+            where: { id: produto.id },
+            data: { custo_centavos: custo_unitario_centavos, proveniencia_custo: 'INFORMADO_MANUAL' }
+          });
+        }
+
+        await tx.registroAuditoria.create({
+          data: {
+            id: gerarUuidV7(),
+            operacao_id: session.operacaoId,
+            operador_id: session.operadorId,
+            operador_nome: session.operadorNome,
+            acao: 'ENTRADA_MANUAL_ESTOQUE',
+            detalhes: JSON.stringify({
+              produto_id: produto.id,
+              produto_nome: produto.nome,
+              quantidade,
+              presentes_anterior: antes.presentes,
+              presentes_posterior: item.presentes,
+              custo_unitario_centavos: temCusto ? custo_unitario_centavos : undefined
+            })
+          }
+        });
+
+        return ep;
+      });
+
+      return reply.status(200).send({
+        id: estoque.id,
+        produto_id: estoque.produto_id,
+        presentes: estoque.presentes,
+        reservados: estoque.reservados,
+        pronta_entrega: estoque.pronta_entrega
+      });
+    }
+  );
+
   // POST /api/estoque/:produtoId/ajuste - Ajuste Justificado de Inventário com Trava de Segurança (FR-030, Refinamento Elicitação, AD-3, NFR-001, NFR-003)
   fastify.post<{ Params: { produtoId: string }; Body: { nova_contagem_presentes: number; justificativa: string } }>(
     '/api/estoque/:produtoId/ajuste',
@@ -576,6 +702,8 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
           produto_nome: item.produto.nome,
           produto_variante: item.produto.variante,
           produto_codigo_barras: item.produto.codigo_barras,
+          produto_codigo_revista: item.produto.codigo_revista,
+          produto_imagem_url: item.produto.imagem_url,
           marca_nome: item.produto.marca?.nome ?? null,
           presentes: item.presentes,
           reservados: item.reservados,
