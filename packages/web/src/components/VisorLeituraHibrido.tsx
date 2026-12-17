@@ -10,6 +10,8 @@ export interface VisorLeituraHibridoProps {
   emiteSom?: boolean;
   placeholderManual?: string;
   className?: string;
+  /** "boleto": lê só o código de barras do boleto (ITF), numa janela larga. Padrão: produtos. */
+  modo?: 'produto' | 'boleto';
 }
 
 export function VisorLeituraHibrido({
@@ -18,7 +20,8 @@ export function VisorLeituraHibrido({
   pausado = false,
   emiteSom = true,
   placeholderManual = 'Digite o código de barras ou nome do produto...',
-  className = ''
+  className = '',
+  modo = 'produto'
 }: VisorLeituraHibridoProps) {
   const [cameraAtiva, setCameraAtiva] = useState(false);
   const [cameraErro, setCameraErro] = useState<string | null>(null);
@@ -99,14 +102,18 @@ export function VisorLeituraHibrido({
     try {
       if (!html5QrCodeRef.current) {
         html5QrCodeRef.current = new Html5Qrcode(containerId.current, {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
-            Html5QrcodeSupportedFormats.QR_CODE
-          ],
+          // Boleto: código de barras intercalado 2 de 5 (ITF), com 44 números
+          formatsToSupport:
+            modo === 'boleto'
+              ? [Html5QrcodeSupportedFormats.ITF]
+              : [
+                  Html5QrcodeSupportedFormats.EAN_13,
+                  Html5QrcodeSupportedFormats.EAN_8,
+                  Html5QrcodeSupportedFormats.CODE_128,
+                  Html5QrcodeSupportedFormats.UPC_A,
+                  Html5QrcodeSupportedFormats.UPC_E,
+                  Html5QrcodeSupportedFormats.QR_CODE
+                ],
           verbose: false
         });
       }
@@ -116,6 +123,10 @@ export function VisorLeituraHibrido({
       const qrConfig = {
         fps: 12,
         qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+          // O código do boleto é comprido e baixo: janela larga, ocupando quase toda a largura
+          if (modo === 'boleto') {
+            return { width: Math.floor(viewfinderWidth * 0.95), height: Math.max(Math.floor(viewfinderHeight * 0.35), 100) };
+          }
           const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
           const width = Math.floor(minEdge * 0.9);
           const height = Math.floor(width * 0.55);

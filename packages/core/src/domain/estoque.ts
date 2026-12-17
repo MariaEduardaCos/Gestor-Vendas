@@ -81,6 +81,17 @@ export class EstoqueItem {
     this.atualizadoEm = new Date().toISOString();
   }
 
+  /** Unidades que chegaram fora de um pedido registrado (comprou na loja, ganhou, achou na gaveta). */
+  public adicionarUnidades(quantidade: number): void {
+    if (!Number.isInteger(quantidade) || quantidade <= 0) {
+      throw badRequestError('A quantidade a adicionar deve ser um número inteiro maior que zero.');
+    }
+    this.presentes += quantidade;
+    this.prontaEntrega += quantidade;
+    EstoqueItem.validarInvariante(this.presentes, this.reservados, this.prontaEntrega);
+    this.atualizadoEm = new Date().toISOString();
+  }
+
   public reservarProntaEntrega(quantidade: number): void {
     if (!Number.isInteger(quantidade) || quantidade <= 0) {
       throw badRequestError('A quantidade a ser reservada deve ser um número inteiro maior que zero.');
@@ -215,6 +226,7 @@ export class EstoqueItem {
 export type TipoMovimentacaoEstoque =
   | 'ESTOQUE_INICIAL'
   | 'ENTRADA_CONFERENCIA'
+  | 'ENTRADA_MANUAL'
   | 'RESERVA'
   | 'CANCELAMENTO_RESERVA'
   | 'SAIDA_VENDA'

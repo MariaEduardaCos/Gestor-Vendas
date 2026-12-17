@@ -4,8 +4,8 @@ import type { EstoqueDTO } from '../types/estoque';
 
 interface EstoqueInicialModalProps {
   isOpen: boolean;
-  produto: ProdutoDTO | null;
-  estoqueAtual?: EstoqueDTO | null;
+  produto: Pick<ProdutoDTO, 'id' | 'nome' | 'variante'> | null;
+  estoqueAtual?: Pick<EstoqueDTO, 'presentes' | 'reservados'> | null;
   onClose: () => void;
   onEstoqueAtualizado: () => void;
   sessionToken?: string;
@@ -74,14 +74,14 @@ export function EstoqueInicialModal({
 
     if (isAjuste && quantidade < reservados) {
       setErro(
-        `Trava de Segurança: Não é permitido reduzir a contagem física para ${quantidade} unidade(s) pois existem ${reservados} unidade(s) reservadas para clientes.`
+        `Não dá para ficar com ${quantidade}: ${reservados} unidade(s) estão separadas para clientes.`
       );
       setSalvando(false);
       return;
     }
 
     if (isAjuste && !observacao.trim()) {
-      setErro('A justificativa do ajuste de inventário é obrigatória.');
+      setErro('Conte rapidinho o que aconteceu (ex.: quebrou um frasco).');
       setSalvando(false);
       return;
     }
@@ -150,10 +150,10 @@ export function EstoqueInicialModal({
         <div className="flex items-start justify-between gap-3 border-b border-border-hairline pb-3">
           <div>
             <span className="text-meta font-bold uppercase tracking-wider text-brand-primary block">
-              {isAjuste ? 'Corrigir contagem' : 'Contagem Física da Estante'}
+              {isAjuste ? 'Corrigir contagem' : 'Primeira contagem'}
             </span>
             <h2 id="modal-estoque-titulo" className="text-title-lg font-bold text-ink-primary">
-              {isAjuste ? 'Ajustar Inventário Físico' : 'Estoque Inicial do Produto'}
+              {isAjuste ? 'Quantas você tem de verdade?' : 'Quantas você já tem em casa?'}
             </h2>
             <p className="text-body-md text-ink-secondary mt-0.5">
               {nomeExibicao}
@@ -175,12 +175,12 @@ export function EstoqueInicialModal({
           <span className="text-2xl select-none" aria-hidden="true">🗄️</span>
           <div className="text-sm space-y-1">
             <p className="font-semibold text-brand-primary">
-              {isAjuste ? 'Recontagem ou Acerto Físico de Armário' : 'Produtos que você já tem em casa'}
+              {isAjuste ? 'Contou e deu diferente?' : 'Produtos que você já tem em casa'}
             </p>
             <p className="text-ink-secondary text-[14px] leading-relaxed">
               {isAjuste
-                ? 'Atualize a contagem real dos frascos presentes. O sistema protege reservas de clientes e registra a justificativa nominal na auditoria.'
-                : 'Conte quantas unidades você já possui fisicamente no armário ou estante. Elas serão registradas como Pronta-Entrega para venda imediata, sem gerar cobranças falsas junto à fábrica.'}
+                ? 'Coloque o número que você contou agora. Use isto para quebrou, sumiu ou contou errado; para unidades que chegaram, use "Adicionar unidades".'
+                : 'Conte quantas unidades estão no armário. Elas ficam livres para vender na hora.'}
             </p>
           </div>
         </div>
@@ -190,9 +190,9 @@ export function EstoqueInicialModal({
           <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-md text-sm font-semibold flex items-start gap-2">
             <span>🛡️</span>
             <div>
-              <span>Trava de Segurança Ativa:</span>
+              <span>Não dá para ficar com menos que {reservados}:</span>
               <p className="font-normal text-xs mt-0.5">
-                Não é permitido reduzir a contagem física para menos que as {reservados} unidades já reservadas para clientes. Cancele ou desvincule as reservas afetadas antes de ajustar.
+                {reservados} unidade(s) estão separadas para clientes. Cancele essas encomendas antes, se for o caso.
               </p>
             </div>
           </div>
@@ -209,7 +209,7 @@ export function EstoqueInicialModal({
           {/* Seletor Ergonômico de Quantidade (+/- 48px touch targets) */}
           <div className="flex flex-col items-center gap-2 py-2">
             <label htmlFor="input-qtd-estoque" className="text-label-strong text-ink-primary text-center">
-              Unidades físicas presentes hoje:
+              Unidades em casa hoje:
             </label>
 
             <div className="flex items-center gap-3">
@@ -260,31 +260,28 @@ export function EstoqueInicialModal({
           {/* Demonstrativo da Invariante de Estoque (AD-3) */}
           <div className="bg-surface-base border border-border-hairline rounded-md p-3">
             <span className="text-meta font-bold text-ink-secondary uppercase tracking-wider block mb-2">
-              Distribuição no Estoque (Regra de Conservação):
+              Como fica:
             </span>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="bg-status-available-bg text-status-available rounded-md p-2">
-                <span className="text-meta block">Presentes</span>
+                <span className="text-meta block">Em casa</span>
                 <span className="text-title-md font-bold">{quantidade}</span>
               </div>
               <div className="bg-status-available-bg/60 text-status-available rounded-md p-2">
-                <span className="text-meta block">Pronta-Entrega</span>
+                <span className="text-meta block">Livres p/ vender</span>
                 <span className="text-title-md font-bold">{prontaEntregaCalculada}</span>
               </div>
               <div className="bg-status-reserved-bg text-status-reserved rounded-md p-2">
-                <span className="text-meta block">Reservados</span>
+                <span className="text-meta block">Separadas p/ clientes</span>
                 <span className="text-title-md font-bold">{reservados}</span>
               </div>
             </div>
-            <p className="text-[12px] text-ink-muted text-center mt-2">
-              Presentes ({quantidade}) = Reservados ({reservados}) + Pronta-Entrega ({prontaEntregaCalculada})
-            </p>
           </div>
 
           {/* Campo de Justificativa / Observação */}
           <div className="flex flex-col gap-1">
             <label htmlFor="obs-estoque" className="text-label-strong text-ink-secondary text-sm">
-              {isAjuste ? 'Justificativa do Ajuste de Inventário (obrigatória) *' : 'Observação ou local físico (opcional):'}
+              {isAjuste ? 'O que aconteceu? *' : 'Onde estão guardadas? (opcional)'}
             </label>
             <input
               id="obs-estoque"
@@ -292,7 +289,7 @@ export function EstoqueInicialModal({
               required={isAjuste}
               value={observacao}
               onChange={(e) => setObservacao(e.target.value)}
-              placeholder={isAjuste ? 'Ex: 1 frasco danificado/quebrado descartado; acerto de contagem...' : 'Ex: Estante da sala, gaveta de amostras...'}
+              placeholder={isAjuste ? 'Ex.: quebrou um frasco, contei errado...' : 'Ex.: estante da sala, gaveta...'}
               className="min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-base text-ink-primary text-body-md focus:outline-brand-primary"
             />
           </div>
@@ -321,7 +318,7 @@ export function EstoqueInicialModal({
               ) : (
                 <>
                   <span>✓</span>
-                  <span>{isAjuste ? 'Confirmar Ajuste de Inventário' : 'Confirmar Estoque Inicial'}</span>
+                  <span>{isAjuste ? 'Salvar contagem' : 'Salvar'}</span>
                 </>
               )}
             </button>

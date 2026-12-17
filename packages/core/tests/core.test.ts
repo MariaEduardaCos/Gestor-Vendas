@@ -402,6 +402,23 @@ describe('Core Domain & Value Objects', () => {
       expect(() => itemComReserva.lancarEstoqueInicial(10)).toThrow(/reservas ativas/i);
     });
 
+    it('adicionarUnidades soma na estante e na pronta-entrega sem mexer nas reservas', () => {
+      const item = new EstoqueItem({
+        operacaoId: 'op-1',
+        produtoId: 'prod-1',
+        presentes: 5,
+        reservados: 2,
+        prontaEntrega: 3
+      });
+      item.adicionarUnidades(4);
+      expect(item.presentes).toBe(9);
+      expect(item.reservados).toBe(2);
+      expect(item.prontaEntrega).toBe(7);
+
+      expect(() => item.adicionarUnidades(0)).toThrow(/maior que zero/i);
+      expect(() => item.adicionarUnidades(1.5)).toThrow(/inteiro/i);
+    });
+
     it('deve registrar MovimentacaoEstoque do tipo ESTOQUE_INICIAL com compraId nulo (FR-013, NFR-003)', () => {
       const mov = new MovimentacaoEstoque({
         operacaoId: 'op-1',

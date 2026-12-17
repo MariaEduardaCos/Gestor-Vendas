@@ -59,6 +59,8 @@ export interface EstoqueLinha {
   produto_nome: string;
   produto_variante: string | null;
   produto_codigo_barras: string | null;
+  produto_codigo_revista: string | null;
+  produto_imagem_url: string | null;
   marca_nome: string | null;
   presentes: number;
   reservados: number;

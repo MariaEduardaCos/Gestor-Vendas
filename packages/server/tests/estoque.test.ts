@@ -517,4 +517,85 @@ describe('Story 1.4: Lançamento de Estoque Inicial por Produto', () => {
       expect(itemEstoque.aguardando_fabrica).toBe(5);
     });
   });
+
+  describe('Adicionar unidades à estante (entrada manual)', () => {
+    it('soma unidades, guarda o custo informado e registra ENTRADA_MANUAL', async () => {
+      const antes = (await app.inject({
+        method: 'GET',
+        url: `/api/estoque/${produtoSoniaId}`,
+        headers: { Authorization: `Bearer ${tokenSoniaA}` }
+      })).json();
+
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/estoque/${produtoSoniaId}/entrada`,
+        headers: { Authorization: `Bearer ${tokenSoniaA}` },
+        payload: { quantidade: 3, custo_unitario_centavos: 2590 }
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.presentes).toBe(antes.presentes + 3);
+      expect(body.pronta_entrega).toBe(antes.pronta_entrega + 3);
+      expect(body.reservados).toBe(antes.reservados);
+
+      const mov = await prisma.movimentacaoEstoque.findFirst({
+        where: { produto_id: produtoSoniaId, tipo: 'ENTRADA_MANUAL' }
+      });
+      expect(mov?.quantidade).toBe(3);
+      expect(mov?.compra_id).toBeNull();
+
+      const produto = await prisma.produto.findUnique({ where: { id: produtoSoniaId } });
+      expect(produto?.custo_centavos).toBe(2590);
+      expect(produto?.proveniencia_custo).toBe('INFORMADO_MANUAL');
+
+      const lista = (await app.inject({
+        method: 'GET',
+        url: '/api/estoque',
+        headers: { Authorization: `Bearer ${tokenSoniaA}` }
+      })).json();
+      expect(lista[0]).toHaveProperty('produto_imagem_url');
+    });
+
+    it('cria o item de estoque quando o produto ainda não tinha nenhum', async () => {
+      const resProd = await app.inject({
+        method: 'POST',
+        url: '/api/produtos',
+        headers: { Authorization: `Bearer ${tokenSoniaA}` },
+        payload: { nome: 'Batom Sem Estoque Ainda', preco_venda_centavos: 3990 }
+      });
+      expect(resProd.statusCode).toBe(201);
+      const novoId = resProd.json().id;
+
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/estoque/${novoId}/entrada`,
+        headers: { Authorization: `Bearer ${tokenSoniaA}` },
+        payload: { quantidade: 2 }
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().presentes).toBe(2);
+      expect(res.json().pronta_entrega).toBe(2);
+    });
+
+    it('rejeita quantidade zero, decimal e produto de outra operação', async () => {
+      for (const quantidade of [0, 1.5, -1]) {
+        const res = await app.inject({
+          method: 'POST',
+          url: `/api/estoque/${produtoSoniaId}/entrada`,
+          headers: { Authorization: `Bearer ${tokenSoniaA}` },
+          payload: { quantidade }
+        });
+        expect(res.statusCode).toBe(400);
+        expect(res.json().code).toBe('QUANTIDADE_INVALIDA');
+      }
+
+      const resOutra = await app.inject({
+        method: 'POST',
+        url: `/api/estoque/${produtoSoniaId}/entrada`,
+        headers: { Authorization: `Bearer ${tokenOutroB}` },
+        payload: { quantidade: 1 }
+      });
+      expect(resOutra.statusCode).toBe(404);
+    });
+  });
 });

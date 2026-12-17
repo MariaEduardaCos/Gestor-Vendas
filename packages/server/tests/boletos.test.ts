@@ -58,12 +58,24 @@ describe('Boletos da marca no financeiro', () => {
     expect((await app.inject({ method: 'GET', url: '/api/boletos', headers: auth(tokenA) })).json().boletos).toHaveLength(1);
   });
 
+  it('código de barras lido pela câmera é guardado como linha digitável', async () => {
+    const criado = await app.inject({
+      method: 'POST', url: '/api/boletos', headers: auth(tokenA),
+      payload: { descricao: 'Escaneado', valor_centavos: 26000, vencimento: '2030-01-10', linha_digitavel: '34195912300000260001790001043510049102015000' }
+    });
+    expect(criado.statusCode).toBe(201);
+    expect(criado.json().linha_digitavel).toBe(LINHA.replace(/[\s.]/g, ''));
+    await app.inject({ method: 'DELETE', url: `/api/boletos/${criado.json().id}`, headers: auth(tokenA) });
+  });
+
   it('recusa dados inválidos', async () => {
     const tentar = async (payload: object) => (await app.inject({ method: 'POST', url: '/api/boletos', headers: auth(tokenA), payload })).statusCode;
     expect(await tentar({ descricao: '', valor_centavos: 1000, vencimento: '2030-01-01' })).toBe(400);
     expect(await tentar({ descricao: 'Ok', valor_centavos: 0, vencimento: '2030-01-01' })).toBe(400);
     expect(await tentar({ descricao: 'Ok', valor_centavos: 1000, vencimento: 'amanhã' })).toBe(400);
     expect(await tentar({ descricao: 'Ok', valor_centavos: 1000, vencimento: '2030-01-01', linha_digitavel: '12345' })).toBe(400);
+    // Um número trocado na linha: o dígito verificador não confere
+    expect(await tentar({ descricao: 'Ok', valor_centavos: 1000, vencimento: '2030-01-01', linha_digitavel: LINHA.replace('79001', '79002') })).toBe(400);
     expect(await tentar({ descricao: 'Ok', valor_centavos: 1000, vencimento: '2030-01-01', marca_id: gerarUuidV7() })).toBe(400);
   });
 
