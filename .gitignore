@@ -17,3 +17,13 @@ dist/
 *.db-shm
 .pg-local/
 packages/server/.env.supabase
+
+# Skills de agentes: o conteudo fica em .agents/skills (versionado, ver skills-lock.json).
+# Os atalhos em .claude/skills sao criados por "npx skills add" em cada maquina, com caminho absoluto.
+.claude/skills/diagnosing-bugs
+.claude/skills/differential-review
+.claude/skills/frontend-design
+.claude/skills/grill-me
+.claude/skills/grilling
+.claude/skills/playwright-cli
+.claude/skills/sharp-edges
