@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { formatarLinhaDigitavel, hojeNoFuso, lerCodigoBoleto, type BoletoLido } from '@consultorasync/core';
-import { useApiGet, apiFetch, formatarReais, formatarData } from '../lib/api';
+import { useApiGet, apiFetch, formatarReais, formatarData, ApiError } from '../lib/api';
 import { useSessao } from '../app/SessaoContext';
 import { Cartao, Indicador } from '../layout/ui';
 import { VisorLeituraHibrido } from '../components/VisorLeituraHibrido';
@@ -11,9 +11,17 @@ interface Boleto {
   valor_centavos: number;
   vencimento: string;
   linha_digitavel: string | null;
-  status: 'ABERTO' | 'PAGO';
+  status: 'ABERTO' | 'PAGO' | 'CANCELADO' | 'SUBSTITUIDO';
+  situacao_vencimento: { situacao: 'EM_DIA' | 'VENCE_HOJE' | 'VENCIDO' } | null;
   vencido: boolean;
   pago_em: string | null;
+  valor_pago_centavos: number | null;
+  encargos_centavos: number;
+  motivo_status: string | null;
+  pedido_cancelado: boolean;
+  itens_em_falta: number;
+  cobertura_estimada: { vendido_centavos: number; recebido_estimado_centavos: number } | null;
+  substitui: { id: string; descricao: string } | null;
   marca_id: string | null;
   marca_nome: string | null;
   compra_id: string | null;
@@ -25,6 +33,8 @@ interface RespostaBoletos {
   total_aberto_centavos: number;
   total_vencido_centavos: number;
   total_pago_centavos: number;
+  total_encargos_centavos: number;
+  pedidos_sem_boleto: Array<{ id: string; numero_pedido: string | null; marca_nome: string | null; data_pedido: string }>;
 }
 
 interface MarcaOpcao {
@@ -72,6 +82,8 @@ export function BoletosCartao() {
   const [mostrarPagos, setMostrarPagos] = useState(false);
   const [lendo, setLendo] = useState(false);
   const [lido, setLido] = useState<BoletoLido | null>(null);
+  const [confirmarParecido, setConfirmarParecido] = useState(false);
+  const [pagando, setPagando] = useState<string | null>(null);
 
   const limpar = () => {
     setDescricao('');
@@ -82,6 +94,7 @@ export function BoletosCartao() {
     setCompraId('');
     setLendo(false);
     setLido(null);
+    setConfirmarParecido(false);
   };
 
   /** Preenche valor, vencimento e linha a partir do código lido pela câmera, colado ou digitado. */
@@ -111,6 +124,8 @@ export function BoletosCartao() {
       return true;
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível concluir.');
+      // Boleto parecido com um já lançado: salvar de novo confirma
+      if (e instanceof ApiError && e.status === 409 && e.message.includes('Salve de novo')) setConfirmarParecido(true);
       return false;
     } finally {
       setSalvando(false);
@@ -123,6 +138,7 @@ export function BoletosCartao() {
     if (descricao.trim().length < 2) return setErro('Dê um nome ao boleto, por exemplo "Pedido do ciclo 17".');
     if (centavos === null) return setErro('Informe o valor do boleto, por exemplo 260,00.');
     if (!vencimento) return setErro('Informe a data de vencimento.');
+    if (!marcaId && !compraId) return setErro('Escolha a marca do boleto ou o pedido a que ele pertence.');
     const ok = await executar(
       () =>
         apiFetch('/boletos', token, {
@@ -133,7 +149,8 @@ export function BoletosCartao() {
             vencimento,
             linha_digitavel: linha.trim() || null,
             marca_id: marcaId || null,
-            compra_id: compraId || null
+            compra_id: compraId || null,
+            confirmar_parecido: confirmarParecido
           })
         }),
       'Boleto adicionado.'
@@ -156,6 +173,14 @@ export function BoletosCartao() {
   const boletos = dados?.boletos ?? [];
   const abertos = boletos.filter((b) => b.status === 'ABERTO');
   const pagos = boletos.filter((b) => b.status === 'PAGO');
+  const historico = boletos.filter((b) => b.status === 'CANCELADO' || b.status === 'SUBSTITUIDO');
+
+  /** Pede o motivo antes de uma ação que muda o histórico do boleto. */
+  const comMotivo = (b: Boleto, rota: 'reabrir' | 'cancelar', pergunta: string, mensagem: string) => {
+    const motivo = window.prompt(pergunta);
+    if (motivo === null) return;
+    executar(() => apiFetch(`/boletos/${b.id}/${rota}`, token, { method: 'POST', body: JSON.stringify({ motivo }) }), mensagem);
+  };
 
   return (
     <Cartao className="p-5 mt-6">
@@ -235,9 +260,9 @@ export function BoletosCartao() {
             <input className={campo} type="date" value={vencimento} onChange={(e) => setVencimento(e.target.value)} />
           </label>
           <label className="text-meta text-ink-secondary">
-            Marca (opcional)
+            Marca {compraId ? '(vem do pedido)' : ''}
             <select className={campo} value={marcaId} onChange={(e) => setMarcaId(e.target.value)}>
-              <option value="">Sem marca</option>
+              <option value="">{compraId ? 'A do pedido' : 'Escolha a marca'}</option>
               {(marcas ?? []).map((m) => (
                 <option key={m.id} value={m.id}>{m.nome}</option>
               ))}
@@ -270,10 +295,17 @@ export function BoletosCartao() {
           <div className="sm:col-span-2 flex justify-end gap-2">
             <button type="button" className={botaoSecundario} onClick={() => { limpar(); setAberto(false); setErro(null); }}>Cancelar</button>
             <button type="submit" disabled={salvando} className="min-h-[44px] px-4 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong disabled:opacity-60">
-              {salvando ? 'Salvando…' : 'Salvar boleto'}
+              {salvando ? 'Salvando…' : confirmarParecido ? 'Salvar mesmo assim' : 'Salvar boleto'}
             </button>
           </div>
         </form>
+      )}
+
+      {(dados?.pedidos_sem_boleto.length ?? 0) > 0 && (
+        <p className="mb-3 p-3 rounded-md bg-status-waiting-bg text-status-waiting text-meta">
+          {dados!.pedidos_sem_boleto.length} pedido(s) conferido(s) ainda sem boleto:{' '}
+          {dados!.pedidos_sem_boleto.map((p) => `${p.marca_nome ?? 'marca'}${p.numero_pedido ? ` nº ${p.numero_pedido}` : ''}`).join(', ')}.
+        </p>
       )}
 
       {carregando && !dados ? (
@@ -284,13 +316,29 @@ export function BoletosCartao() {
         <ul className="divide-y divide-border-hairline">
           {abertos.map((b) => (
             <LinhaBoleto key={b.id} b={b} salvando={salvando} onCopiar={copiarLinha}>
-              <button type="button" disabled={salvando} className="min-h-[44px] px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong disabled:opacity-60"
-                onClick={() => executar(() => apiFetch(`/boletos/${b.id}/pagar`, token, { method: 'POST' }), `Boleto "${b.descricao}" marcado como pago.`)}>
-                Marcar como pago
+              {pagando === b.id ? (
+                <FormPagamento
+                  b={b}
+                  salvando={salvando}
+                  onCancelar={() => setPagando(null)}
+                  onPagar={async (corpo) => {
+                    if (await executar(() => apiFetch(`/boletos/${b.id}/pagar`, token, { method: 'POST', body: JSON.stringify(corpo) }), `Boleto "${b.descricao}" marcado como pago.`))
+                      setPagando(null);
+                  }}
+                />
+              ) : (
+                <button type="button" disabled={salvando} className="min-h-[44px] px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong disabled:opacity-60"
+                  onClick={() => setPagando(b.id)}>
+                  Marcar como pago
+                </button>
+              )}
+              <button type="button" disabled={salvando} className={botaoSecundario}
+                onClick={() => comMotivo(b, 'cancelar', 'Por que a marca cancelou este boleto?', `Boleto "${b.descricao}" cancelado.`)}>
+                Cancelado pela marca
               </button>
               <button type="button" disabled={salvando} className={botaoSecundario}
                 onClick={() => {
-                  if (window.confirm(`Excluir o boleto "${b.descricao}"? Isso não pode ser desfeito.`))
+                  if (window.confirm(`Excluir o boleto "${b.descricao}"? Use só se ele foi lançado por engano. Isso não pode ser desfeito.`))
                     executar(() => apiFetch(`/boletos/${b.id}`, token, { method: 'DELETE' }), 'Boleto excluído.');
                 }}>
                 Excluir
@@ -310,7 +358,7 @@ export function BoletosCartao() {
               {pagos.map((b) => (
                 <LinhaBoleto key={b.id} b={b} salvando={salvando} onCopiar={copiarLinha}>
                   <button type="button" disabled={salvando} className={botaoSecundario}
-                    onClick={() => executar(() => apiFetch(`/boletos/${b.id}/reabrir`, token, { method: 'POST' }), `Boleto "${b.descricao}" voltou para em aberto.`)}>
+                    onClick={() => comMotivo(b, 'reabrir', 'Por que desfazer o pagamento?', `Boleto "${b.descricao}" voltou para em aberto.`)}>
                     Desfazer pagamento
                   </button>
                 </LinhaBoleto>
@@ -318,6 +366,19 @@ export function BoletosCartao() {
             </ul>
           )}
         </div>
+      )}
+
+      {historico.length > 0 && (
+        <details className="mt-2">
+          <summary className="text-label-strong text-ink-secondary min-h-[44px] flex items-center cursor-pointer">Cancelados e substituídos ({historico.length})</summary>
+          <ul className="divide-y divide-border-hairline">
+            {historico.map((b) => (
+              <LinhaBoleto key={b.id} b={b} salvando={salvando} onCopiar={copiarLinha}>
+                {null}
+              </LinhaBoleto>
+            ))}
+          </ul>
+        </details>
       )}
     </Cartao>
   );
@@ -330,6 +391,9 @@ function LinhaBoleto({ b, children, onCopiar }: { b: Boleto; salvando: boolean; 
         <p className="text-body-md font-bold text-ink-primary">
           {b.descricao}
           {b.vencido && <span className="ml-2 px-2 py-0.5 rounded bg-status-alert-bg text-status-alert text-meta font-bold">Vencido</span>}
+          {b.situacao_vencimento?.situacao === 'VENCE_HOJE' && <span className="ml-2 px-2 py-0.5 rounded bg-status-reserved-bg text-status-reserved text-meta font-bold">Vence hoje</span>}
+          {b.status === 'CANCELADO' && <span className="ml-2 px-2 py-0.5 rounded bg-surface-sunken text-ink-secondary text-meta font-bold">Cancelado</span>}
+          {b.status === 'SUBSTITUIDO' && <span className="ml-2 px-2 py-0.5 rounded bg-surface-sunken text-ink-secondary text-meta font-bold">Substituído</span>}
           {b.status === 'PAGO' && <span className="ml-2 px-2 py-0.5 rounded bg-status-available-bg text-status-available text-meta font-bold">Pago</span>}
         </p>
         <p className="text-meta text-ink-secondary">
@@ -337,7 +401,22 @@ function LinhaBoleto({ b, children, onCopiar }: { b: Boleto; salvando: boolean; 
           {b.marca_nome ? ` · ${b.marca_nome}` : ''}
           {b.compra_numero_pedido ? ` · pedido nº ${b.compra_numero_pedido}` : b.compra_id ? ' · ligado a um pedido' : ''}
           {b.pago_em ? ` · pago em ${formatarData(b.pago_em)}` : ''}
+          {b.encargos_centavos > 0 ? ` · ${formatarReais(b.encargos_centavos)} de juros e multa` : ''}
         </p>
+        {b.motivo_status && <p className="text-meta text-ink-muted">{b.motivo_status}</p>}
+        {b.substitui && <p className="text-meta text-ink-muted">Substitui "{b.substitui.descricao}"</p>}
+        {b.pedido_cancelado && b.status === 'ABERTO' && (
+          <p className="text-meta text-status-alert">O pedido deste boleto foi cancelado. Confira com a marca se a cobrança continua.</p>
+        )}
+        {b.itens_em_falta > 0 && b.status === 'ABERTO' && (
+          <p className="text-meta text-status-reserved">{b.itens_em_falta} item(ns) não vieram. Confira se o boleto não cobra o que faltou.</p>
+        )}
+        {b.cobertura_estimada && b.cobertura_estimada.vendido_centavos > 0 && (
+          <p className="text-meta text-ink-secondary">
+            Estimativa: as clientes já pagaram {formatarReais(b.cobertura_estimada.recebido_estimado_centavos)} de{' '}
+            {formatarReais(b.cobertura_estimada.vendido_centavos)} vendidos deste pedido.
+          </p>
+        )}
         {b.linha_digitavel && (
           <button type="button" onClick={() => onCopiar(b)} className="text-meta text-brand-primary underline min-h-[44px] text-left break-all">
             Copiar linha digitável ({b.linha_digitavel.slice(0, 10)}…)
@@ -346,5 +425,55 @@ function LinhaBoleto({ b, children, onCopiar }: { b: Boleto; salvando: boolean; 
       </div>
       <div className="flex flex-wrap gap-2">{children}</div>
     </li>
+  );
+}
+
+const MOTIVOS: Array<{ valor: 'JUROS_MULTA' | 'DESCONTO' | 'OUTRO'; rotulo: string; quando: 'maior' | 'menor' | 'ambos' }> = [
+  { valor: 'JUROS_MULTA', rotulo: 'Juros e multa', quando: 'maior' },
+  { valor: 'DESCONTO', rotulo: 'Desconto da marca', quando: 'menor' },
+  { valor: 'OUTRO', rotulo: 'Outro motivo', quando: 'ambos' }
+];
+
+/** Data e valor do pagamento. Valor diferente do boleto pede o motivo. */
+function FormPagamento({ b, salvando, onPagar, onCancelar }: {
+  b: Boleto;
+  salvando: boolean;
+  onPagar: (corpo: { data_pagamento: string; valor_pago_centavos: number; motivo_diferenca: string | null }) => void;
+  onCancelar: () => void;
+}) {
+  const [data, setData] = useState(hojeNoFuso());
+  const [valor, setValor] = useState((b.valor_centavos / 100).toFixed(2).replace('.', ','));
+  const [motivo, setMotivo] = useState('');
+  const centavos = lerValor(valor);
+  const diferenca = centavos === null ? 0 : centavos - b.valor_centavos;
+  const opcoes = MOTIVOS.filter((m) => m.quando === 'ambos' || (diferenca > 0 ? m.quando === 'maior' : m.quando === 'menor'));
+  return (
+    <div className="flex flex-wrap items-end gap-2 p-2 rounded-md bg-surface-sunken">
+      <label className="text-meta text-ink-secondary">
+        Pago em
+        <input className={campo} type="date" value={data} max={hojeNoFuso()} onChange={(e) => setData(e.target.value)} />
+      </label>
+      <label className="text-meta text-ink-secondary">
+        Valor pago (R$)
+        <input className={campo} value={valor} onChange={(e) => setValor(e.target.value)} inputMode="decimal" />
+      </label>
+      {diferenca !== 0 && (
+        <label className="text-meta text-ink-secondary">
+          {diferenca > 0 ? 'Pagou a mais por' : 'Pagou a menos por'}
+          <select className={campo} value={motivo} onChange={(e) => setMotivo(e.target.value)}>
+            <option value="">Escolha</option>
+            {opcoes.map((m) => (
+              <option key={m.valor} value={m.valor}>{m.rotulo}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      <button type="button" className={botaoSecundario} onClick={onCancelar}>Voltar</button>
+      <button type="button" disabled={salvando || centavos === null}
+        className="min-h-[44px] px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong disabled:opacity-60"
+        onClick={() => onPagar({ data_pagamento: data, valor_pago_centavos: centavos ?? b.valor_centavos, motivo_diferenca: diferenca === 0 ? null : motivo || null })}>
+        Confirmar pagamento
+      </button>
+    </div>
   );
 }
