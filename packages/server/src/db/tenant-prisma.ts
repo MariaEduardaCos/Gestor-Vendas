@@ -18,6 +18,14 @@ function flattenCompoundKeys(where: any): any {
   return flattened;
 }
 
+
+/** Regra AD-3: presentes = reservados + pronta-entrega, todos inteiros e não negativos. */
+function conferirConservacao(p: number, r: number, pe: number): void {
+  if (!Number.isInteger(p) || p < 0 || !Number.isInteger(r) || r < 0 || !Number.isInteger(pe) || pe < 0 || p !== r + pe) {
+    throw new Error('A regra de conservação de estoque foi violada: Presentes deve ser igual a Reservados + ProntaEntrega (AD-3).');
+  }
+}
+
 /**
  * Cria uma instância do Prisma Client com extensão mandatória para isolamento multi-inquilino.
  * Todas as leituras (findMany, findFirst, findUnique, findFirstOrThrow, findUniqueOrThrow, count)
@@ -62,18 +70,8 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
         },
         async findUnique({ model, args, query }) {
           if (model !== 'Operacao') {
-            // Em SQLite/Prisma, findUnique requer campo @unique.
-            // Para garantir isolamento de inquilino mesmo conhecendo o ID,
-            // redirecionamos para findFirst com cláusula obrigatória operacao_id.
-            const whereClause = flattenCompoundKeys(args.where);
-            return (basePrisma as any)[model].findFirst({
-              where: {
-                ...whereClause,
-                operacao_id: normalizedOperacaoId
-              },
-              include: (args as any).include,
-              select: (args as any).select
-            });
+            args.where = { ...(args.where as any), operacao_id: normalizedOperacaoId };
+            return query(args);
           } else {
             // Para a entidade Operacao em si, se o ID consultado for de outra operacao, não retorna nada
             if (args.where && (args.where as any).id && (args.where as any).id !== normalizedOperacaoId) {
@@ -84,15 +82,8 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
         },
         async findUniqueOrThrow({ model, args, query }) {
           if (model !== 'Operacao') {
-            const whereClause = flattenCompoundKeys(args.where);
-            return (basePrisma as any)[model].findFirstOrThrow({
-              where: {
-                ...whereClause,
-                operacao_id: normalizedOperacaoId
-              },
-              include: (args as any).include,
-              select: (args as any).select
-            });
+            args.where = { ...(args.where as any), operacao_id: normalizedOperacaoId };
+            return query(args);
           } else {
             if (args.where && (args.where as any).id && (args.where as any).id !== normalizedOperacaoId) {
               throw new Error(`Operação '${(args.where as any).id}' não encontrada ou não autorizada.`);
@@ -155,24 +146,15 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
             (args.data as any).operacao_id = normalizedOperacaoId;
           }
 
-          const existing = await (basePrisma as any)[model].findFirst({
-            where: { ...args.where, operacao_id: normalizedOperacaoId }
-          });
-          if (!existing) {
-            throw new Error(`Registro não encontrado ou não pertence à operação '${normalizedOperacaoId}'.`);
-          }
+          // Filtro da operação na própria consulta: roda dentro da transação de quem chamou.
+          args.where = { ...(args.where as any), operacao_id: normalizedOperacaoId };
+          const atualizado: any = await query(args);
 
           if (model === 'EstoqueItem') {
-            const data = args.data as any;
-            const p = data.presentes !== undefined ? data.presentes : existing.presentes;
-            const r = data.reservados !== undefined ? data.reservados : existing.reservados;
-            const pe = data.pronta_entrega !== undefined ? data.pronta_entrega : existing.pronta_entrega;
-            if (!Number.isInteger(p) || p < 0 || !Number.isInteger(r) || r < 0 || !Number.isInteger(pe) || pe < 0 || p !== r + pe || p < r) {
-              throw new Error('A regra de conservação de estoque foi violada: Presentes deve ser igual a Reservados + ProntaEntrega (AD-3).');
-            }
+            // Confere a regra com a linha já atualizada; dentro de uma transação, o erro desfaz tudo.
+            conferirConservacao(atualizado.presentes, atualizado.reservados, atualizado.pronta_entrega);
           }
-
-          return query(args);
+          return atualizado;
         },
         async updateMany({ model, args, query }) {
           if (model === 'Operacao') {
@@ -196,13 +178,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
             return query(args);
           }
 
-          const existing = await (basePrisma as any)[model].findFirst({
-            where: { ...args.where, operacao_id: normalizedOperacaoId }
-          });
-          if (!existing) {
-            throw new Error(`Registro não encontrado ou não pertence à operação '${normalizedOperacaoId}'.`);
-          }
-
+          args.where = { ...(args.where as any), operacao_id: normalizedOperacaoId };
           return query(args);
         },
         async deleteMany({ model, args, query }) {

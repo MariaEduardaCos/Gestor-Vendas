@@ -1,0 +1,28 @@
+import { expect, type Page } from '@playwright/test';
+
+/**
+ * Confere que a câmera abriu de verdade dentro da tela: existe um <video> recebendo
+ * imagem de um MediaStream com a trilha de vídeo ligada.
+ */
+export async function esperarCameraAberta(page: Page) {
+  const video = page.locator('video').first();
+  await expect(video).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        video.evaluate((el) => {
+          const v = el as HTMLVideoElement;
+          const stream = v.srcObject as MediaStream | null;
+          const trilha = stream?.getVideoTracks()[0];
+          return Boolean(trilha && trilha.readyState === 'live' && v.readyState >= 2 && v.videoWidth > 0);
+        }),
+      { message: 'a câmera devia estar mostrando imagem' }
+    )
+    .toBe(true);
+}
+
+export async function entrarComContaDemonstracao(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Entrar com a conta de demonstração' }).click();
+  await expect(page.getByRole('button', { name: 'Entrar com a conta de demonstração' })).toBeHidden();
+}

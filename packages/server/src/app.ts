@@ -93,6 +93,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       );
     }
 
+    // Registro que não existe nesta operação (Prisma P2025): 404, não 500.
+    if ((error as { code?: string }).code === 'P2025') {
+      return reply.status(404).send(
+        createProblemDetails(404, 'NAO_ENCONTRADO', 'Não encontrado', 'O registro não existe nesta operação.')
+      );
+    }
+
     // Erros não tratados
     console.error('SERVER CAUGHT ERROR:', error);
     return reply.status(500).send(
