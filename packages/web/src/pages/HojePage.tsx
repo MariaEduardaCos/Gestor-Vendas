@@ -5,6 +5,7 @@ import { useAcoes } from '../app/AcoesContext';
 import { useSessao } from '../app/SessaoContext';
 import { Cartao, Indicador, Situacao } from '../layout/ui';
 import { FilaCobranca } from '../app/cobranca/FilaCobranca';
+import { CartaoValidades } from '../app/validades/CartaoValidades';
 import { Icone, type NomeIcone } from '../layout/Icone';
 import { saldoConta, resumoItens, type CompraListagem, type ContaListagem, type EstoqueLinha } from '../types/gestao';
 
@@ -76,6 +77,8 @@ export function HojePage() {
         <Indicador rotulo="Pedidos a chegar" valor={pedidosAbertos.length} detalhe="caixas das marcas" tom="aguardando" onClick={() => navegar('/pedidos')} />
         <Indicador rotulo="Sem pronta-entrega" valor={semProntaEntrega.length} detalhe="produtos zerados" onClick={() => navegar('/estoque')} />
       </div>
+
+      <CartaoValidades onVerEstoque={() => navegar('/estoque')} />
 
       <div className="flex flex-col gap-2">
         <FilaCobranca onVerContas={() => navegar('/contas')} />

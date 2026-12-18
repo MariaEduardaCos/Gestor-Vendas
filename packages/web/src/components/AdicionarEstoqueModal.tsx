@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FotoProduto } from './FotoProduto';
 import { formatarReais } from '../lib/api';
+import { dataBrParaIso } from '@consultorasync/core';
 
 export interface ProdutoParaEstoque {
   id: string;
@@ -37,6 +38,7 @@ function textoParaCentavos(t: string): number | null | 'invalido' {
 export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, sessionToken, onClose, onAdicionado }: Props) {
   const [quantidade, setQuantidade] = useState(1);
   const [custo, setCusto] = useState('');
+  const [validade, setValidade] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -44,6 +46,7 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
     if (isOpen && produto) {
       setQuantidade(1);
       setCusto(centavosParaTexto(produto.custo_centavos));
+      setValidade('');
       setErro(null);
     }
   }, [isOpen, produto]);
@@ -60,11 +63,13 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
   const custoCentavos = textoParaCentavos(custo);
   const custoInvalido = custoCentavos === 'invalido';
   const quantidadeValida = Number.isInteger(quantidade) && quantidade >= 1 && quantidade <= 9999;
+  // Validade do lote em dia/mês/ano; vazio = embalagem sem validade.
+  const validadeInvalida = validade.trim() !== '' && dataBrParaIso(validade) === null;
   const total = typeof custoCentavos === 'number' && quantidadeValida ? custoCentavos * quantidade : null;
 
   const salvar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quantidadeValida || custoInvalido) return;
+    if (!quantidadeValida || custoInvalido || validadeInvalida) return;
     setSalvando(true);
     setErro(null);
     try {
@@ -76,7 +81,8 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
         headers,
         body: JSON.stringify({
           quantidade,
-          custo_unitario_centavos: custoMudou ? custoCentavos : undefined
+          custo_unitario_centavos: custoMudou ? custoCentavos : undefined,
+          validade: validade.trim() || undefined
         })
       });
       if (!res.ok) {
@@ -188,6 +194,26 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
           )}
         </div>
 
+        <div className="flex flex-col gap-1">
+          <label htmlFor="validade-adicionar" className="text-label-strong text-ink-secondary">
+            Validade (dia/mês/ano) <span className="font-normal text-ink-muted">(opcional)</span>
+          </label>
+          <input
+            id="validade-adicionar"
+            type="text"
+            inputMode="numeric"
+            value={validade}
+            onChange={(e) => setValidade(e.target.value)}
+            placeholder="15/08/2027"
+            className="min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-base text-body-md"
+          />
+          {validadeInvalida ? (
+            <p className="text-meta text-status-alert">Digite a data completa, por exemplo 15/08/2027.</p>
+          ) : (
+            validade.trim() === '' && <p className="text-meta text-ink-muted">Sem data, o lote fica marcado como sem validade.</p>
+          )}
+        </div>
+
         {erro && (
           <p className="p-3 bg-status-alert-bg border border-status-alert text-status-alert rounded-md text-body-md" role="alert">
             {erro}
@@ -196,7 +222,7 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
 
         <button
           type="submit"
-          disabled={salvando || !quantidadeValida || custoInvalido}
+          disabled={salvando || !quantidadeValida || custoInvalido || validadeInvalida}
           className="w-full min-h-touch-target px-6 py-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse font-bold disabled:opacity-50"
         >
           {salvando

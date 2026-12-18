@@ -3,7 +3,9 @@ import {
   EstoqueItem,
   MovimentacaoEstoque,
   gerarUuidV7,
-  createProblemDetails
+  createProblemDetails,
+  dataBrParaIso,
+  hojeNoFuso
 } from '@consultorasync/core';
 
 interface EstoqueInicialBody {
@@ -251,14 +253,25 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /api/estoque/:produtoId/entrada - Soma unidades à estante (comprou fora do pedido, ganhou, achou)
   fastify.post<{
     Params: { produtoId: string };
-    Body: { quantidade: number; custo_unitario_centavos?: number | null; observacao?: string };
+    Body: { quantidade: number; custo_unitario_centavos?: number | null; observacao?: string; validade?: string | null };
   }>(
     '/api/estoque/:produtoId/entrada',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
       const { produtoId } = request.params;
-      const { quantidade, custo_unitario_centavos, observacao } = request.body || ({} as any);
+      const { quantidade, custo_unitario_centavos, observacao, validade } = request.body || ({} as any);
       const session = request.session!;
+
+      // Validade do lote em DD/MM/AAAA (opcional). Sem data, o lote fica "sem validade".
+      let validadeIso: string | null = null;
+      if (validade !== undefined && validade !== null && String(validade).trim() !== '') {
+        validadeIso = dataBrParaIso(String(validade));
+        if (!validadeIso) {
+          return reply.status(400).type('application/problem+json').send(
+            createProblemDetails(400, 'VALIDADE_INVALIDA', 'Validade Inválida', 'Digite a validade como dia/mês/ano, por exemplo 15/08/2027.')
+          );
+        }
+      }
 
       if (typeof quantidade !== 'number' || !Number.isInteger(quantidade) || quantidade <= 0 || quantidade > 9999) {
         return reply.status(400).type('application/problem+json').send(
@@ -333,6 +346,20 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
             operador_id: session.operadorId,
             operador_nome: session.operadorNome,
             detalhes
+          }
+        });
+
+        // Cada entrada vira um lote, com quantidade e validade próprias (FR-050).
+        await tx.estoqueLote.create({
+          data: {
+            id: gerarUuidV7(),
+            operacao_id: session.operacaoId,
+            produto_id: produto.id,
+            quantidade,
+            custo_unitario_centavos: temCusto ? custo_unitario_centavos : null,
+            validade: validadeIso,
+            entrada_em: hojeNoFuso(),
+            origem: 'ENTRADA_MANUAL'
           }
         });
 
