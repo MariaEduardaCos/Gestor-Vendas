@@ -46,6 +46,13 @@ export function PainelPareamentoDesktop({
   };
 
   // Conectar WebSocket desktop
+  // Sempre a versão mais nova do callback, sem recriar a conexão a cada renderização:
+  // quem usa o painel pode passar uma função nova a cada render (ex.: a conferência de caixa).
+  const onCodigoLidoRef = useRef(onCodigoLido);
+  useEffect(() => {
+    onCodigoLidoRef.current = onCodigoLido;
+  }, [onCodigoLido]);
+
   const conectarWs = useCallback((token: string) => {
     if (wsRef.current) {
       wsRef.current.close();
@@ -76,7 +83,7 @@ export function PainelPareamentoDesktop({
           setUltimoCodigoBipado(msg.codigo);
           setBipsRecebidosCount((c) => c + 1);
         }
-        onCodigoLido(msg.codigo);
+        onCodigoLidoRef.current(msg.codigo);
       }
     };
 
@@ -90,7 +97,7 @@ export function PainelPareamentoDesktop({
     ws.onerror = (err) => {
       console.warn('Erro na conexão WebSocket desktop:', err);
     };
-  }, [onCodigoLido]);
+  }, []);
 
   // Criar ou inicializar pareamento
   const iniciarPareamento = useCallback(async () => {
