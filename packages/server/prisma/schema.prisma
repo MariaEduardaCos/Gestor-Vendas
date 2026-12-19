@@ -31,6 +31,7 @@ model Operacao {
   contatos_cobranca ContatoCobranca[]
   parcelas_conta   ParcelaConta[]
   boletos          Boleto[]
+  lotes_estoque    EstoqueLote[]
 
   @@map("operacoes")
 }
@@ -216,6 +217,7 @@ model Produto {
   operacao              Operacao              @relation(fields: [operacao_id], references: [id], onDelete: Cascade)
   marca                 Marca?                @relation(fields: [marca_id], references: [id], onDelete: SetNull)
   itens_estoque         EstoqueItem[]
+  lotes_estoque         EstoqueLote[]
   movimentacoes_estoque MovimentacaoEstoque[]
   itens_conta           ItemConta[]
   itens_compra_marca    ItemCompraMarca[]
@@ -247,6 +249,30 @@ model EstoqueItem {
   @@index([operacao_id, produto_id])
   @@index([produto_id])
   @@map("itens_estoque")
+}
+
+/// Lote de mercadoria com validade própria (FR-050, FR-051). BASE PARA MODIFICAÇÃO.
+/// A soma das quantidades dos lotes de um produto deve bater com EstoqueItem.presentes.
+model EstoqueLote {
+  id                      String   @id
+  operacao_id             String
+  produto_id              String
+  quantidade              Int
+  custo_unitario_centavos Int?
+  validade                String?  // AAAA-MM-DD; null = embalagem sem validade
+  entrada_em              String   // AAAA-MM-DD, no fuso da operação
+  origem                  String   @default("ENTRADA_MANUAL") // ENTRADA_MANUAL | COMPRA | SALDO_ANTERIOR
+  visto_em                String?  // AAAA-MM-DD do "Já vi" no cartão Validades
+  criado_em               DateTime @default(now())
+  atualizado_em           DateTime @updatedAt
+
+  operacao Operacao @relation(fields: [operacao_id], references: [id], onDelete: Cascade)
+  produto  Produto  @relation(fields: [produto_id], references: [id], onDelete: Cascade)
+
+  @@index([operacao_id])
+  @@index([operacao_id, produto_id])
+  @@index([operacao_id, validade])
+  @@map("lotes_estoque")
 }
 
 model MovimentacaoEstoque {

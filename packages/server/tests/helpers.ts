@@ -16,6 +16,7 @@ export async function limparOperacoes(prisma: PrismaClient, operacaoIds: string[
   await prisma.itemConta.deleteMany({ where });
   await prisma.conta.deleteMany({ where });
   await prisma.encomenda.deleteMany({ where });
+  await prisma.estoqueLote.deleteMany({ where });
   await prisma.movimentacaoEstoque.deleteMany({ where });
   await prisma.estoqueItem.deleteMany({ where });
   await prisma.produto.deleteMany({ where });

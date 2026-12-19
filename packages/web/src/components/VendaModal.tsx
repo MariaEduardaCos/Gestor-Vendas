@@ -51,6 +51,41 @@ export function VendaModal({
   const [vencimento, setVencimento] = useState<ValorVencimento>(VENCIMENTO_VAZIO);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [avisosValidade, setAvisosValidade] = useState<Array<{ produtoId: string; texto: string }>>([]);
+
+  // Aviso de validade (FR-050): mostra a validade do lote que vai sair, quando vence em breve ou há vencidos.
+  useEffect(() => {
+    if (!isOpen || itens.length === 0) {
+      setAvisosValidade([]);
+      return;
+    }
+    let cancelado = false;
+    const headers: Record<string, string> = sessionToken ? { authorization: `Bearer ${sessionToken}` } : {};
+    const timer = window.setTimeout(async () => {
+      const avisos: Array<{ produtoId: string; texto: string }> = [];
+      for (const it of itens) {
+        try {
+          const res = await fetch(`${apiBaseUrl}/validades/aviso?produto_id=${encodeURIComponent(it.produto.id)}&quantidade=${it.quantidade}`, { headers });
+          if (!res.ok) continue;
+          const r: { aviso: { validade_br: string; dias: number } | null; vencidas: number } = await res.json();
+          if (r.aviso) {
+            const quando = r.aviso.dias === 0 ? 'vence hoje' : r.aviso.dias === 1 ? 'vence amanhã' : `vence em ${r.aviso.validade_br}`;
+            avisos.push({ produtoId: it.produto.id, texto: `${it.produto.nome}: este lote ${quando}.` });
+          }
+          if (r.vencidas > 0) {
+            avisos.push({ produtoId: it.produto.id, texto: `${it.produto.nome}: ${r.vencidas} unidade(s) vencida(s) ficam fora da venda.` });
+          }
+        } catch {
+          // Sem aviso se a consulta falhar; a venda segue com as travas do servidor.
+        }
+      }
+      if (!cancelado) setAvisosValidade(avisos);
+    }, 300);
+    return () => {
+      cancelado = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, itens, sessionToken, apiBaseUrl]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -567,6 +602,16 @@ export function VendaModal({
             onChange={setVencimento}
             totalCentavos={itens.reduce((s, it) => s + it.quantidade * it.produto.preco_venda_centavos, 0)}
           />
+
+          {avisosValidade.length > 0 && (
+            <div className="rounded-md border border-status-reserved bg-status-reserved-bg p-3 space-y-1" role="status">
+              {avisosValidade.map((a, i) => (
+                <p key={`${a.produtoId}-${i}`} className="text-meta text-status-reserved font-semibold">
+                  {a.texto}
+                </p>
+              ))}
+            </div>
+          )}
 
           {/* 5. Observações Opcionais */}
           <div>
