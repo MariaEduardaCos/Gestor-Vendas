@@ -1,45 +1,143 @@
-# ConsultoraSync — TCC em Engenharia de Software
+# ConsultoraSync
 
-Sistema proposto para ajudar revendedoras autônomas de cosméticos a centralizar encomendas e contas de clientes, controlar a pronta-entrega e compreender o ganho associado aos pagamentos, reduzindo o esforço de registro e consulta.
+[![CI](https://github.com/MariaEduardaCos/Gestor-Vendas/actions/workflows/ci.yml/badge.svg)](https://github.com/MariaEduardaCos/Gestor-Vendas/actions/workflows/ci.yml)
 
-O [briefing de produto](_bmad-output/planning-artifacts/briefs/brief-consultorasync-2026-11-09/brief.md) é a referência atual de escopo. O [complemento](_bmad-output/planning-artifacts/briefs/brief-consultorasync-2026-11-09/addendum.md) reúne regras, pendências e evolução.
+**PWA full-stack para revendedoras multimarcas de cosméticos organizarem o ciclo completo da revenda:** encomendas das clientes, compra às marcas, conferência da caixa, estoque reservado e de pronta-entrega, entrega, contas, pagamentos, cobrança e boletos.
 
-## Problema e público
+O ConsultoraSync é um projeto de Engenharia de Software em desenvolvimento, pensado para uma rotina real em que pedidos, preços e contas costumam ficar espalhados entre mensagens, revistas, anotações e memória.
 
-Na rotina relatada por Duda, pedidos ficam dispersos em mensagens, revistas, notas e memória. Quem ajuda no atendimento nem sempre encontra preços e contas; o estoque é contado fisicamente e encomendas ficam misturadas à pronta-entrega.
+## O problema
 
-O foco inicial é Natura, Eudora e O Boticário, com uso pelo celular e computador pela revendedora e por quem ajuda na operação. Tupperware e DeMillus ficam para depois. Os relatos orientam o protótipo; ainda não constituem validação ampla do público.
+Uma revendedora autônoma que trabalha com marcas como Natura, Eudora e O Boticário precisa responder perguntas simples sem perder tempo:
 
-## Primeiro teste funcional
+- O que cada cliente encomendou e o que já chegou?
+- Quais produtos estão reservados e quais podem ser vendidos como pronta-entrega?
+- Quanto cada cliente deve, separado por compra?
+- Quais boletos das marcas estão vencendo?
+- O que precisa ser cobrado hoje?
 
-1. Cadastrar clientes e vincular encomendas à compra feita à marca.
-2. Identificar produtos por código de barras na chegada e na venda, com cadastro manual quando necessário.
-3. Conferir quantidades recebidas antes de atualizar o estoque.
-4. Distinguir produtos disponíveis e reservados para cada cliente.
-5. Registrar vendas, entregas, contas separadas por compra e pagamentos parciais por Pix, dinheiro e cartão.
+Ferramentas genéricas de estoque ou finanças normalmente tratam apenas uma parte desse fluxo. O ConsultoraSync conecta essas etapas em uma única operação.
 
-O experimento de celular como leitor pareado ao computador permanece previsto. O celular também deve permitir atendimento completo. Dados externos são sugestões para conferir; o fluxo básico não depende de integração às marcas.
+## Funcionalidades atuais
 
-## Necessidades previstas e pontos a validar
+- Cadastro de clientes, marcas, catálogos e produtos.
+- Encomendas vinculadas à compra feita à marca.
+- Conferência dos itens recebidos antes da entrada no estoque.
+- Separação entre produtos reservados para clientes e pronta-entrega.
+- Controle de estoque, lotes e validade.
+- Registro de vendas, entregas e cancelamentos.
+- Contas separadas por compra, com pagamentos parciais e estornos.
+- Boletos das marcas, vencimentos e fila de cobrança.
+- Leitura de código de barras pela câmera.
+- Celular pareado como leitor auxiliar do computador.
+- Consulta online opcional de informações de produto pelo código de barras.
+- Exportação de dados em planilhas.
+- Interface responsiva e instalável como PWA, para uso no celular e no computador.
 
-Também foram levantados boletos das marcas, visão de valores a receber e a pagar, ganho proporcional aos pagamentos, acessos por função e produtos recorrentes no perfil. A sequência dessas entregas será definida após o teste prioritário.
+## Arquitetura
 
-Fotos e referências de preço, importação de documentos e envio de pedidos às marcas dependem de investigação. Registro de validade precisa ser testado. Para unidades misturadas, o caminho inicial usa custo estimado pelo preço definido e percentual por marca, identificado como estimativa. Sem base de custo, o ganho fica não calculado. Preço de venda externo não comprova custo de compra.
+O repositório é um monorepo TypeScript com três pacotes:
 
-Baixo custo é uma restrição do TCC. Tecnologias, infraestrutura e desempenho serão verificados no planejamento técnico; não há garantia atual de custo zero, cobertura de bases externas ou aplicativo instalado como destino obrigatório.
+```text
+packages/
+├── core/    Regras de domínio e cálculos compartilhados
+├── server/  API Fastify, autenticação, Prisma e PostgreSQL
+└── web/     Interface React/PWA e testes E2E com Playwright
+```
 
-## Documentação
+```mermaid
+flowchart LR
+    U[Revendedora] --> W[React + PWA]
+    C[Celular como leitor] --> W
+    W --> A[API Fastify]
+    A --> D[Regras de domínio]
+    A --> P[(PostgreSQL via Prisma)]
+```
 
+As regras financeiras e operacionais ficam concentradas no pacote `core`, separadas da interface e da persistência. Isso permite testar cenários como boletos, cobrança, validade, estoque e pagamentos sem depender da tela.
+
+## Tecnologias
+
+- **Linguagem:** TypeScript
+- **Frontend:** React, Vite, Tailwind CSS e PWA
+- **Backend:** Node.js e Fastify
+- **Banco de dados:** PostgreSQL e Prisma
+- **Testes:** Vitest e Playwright
+- **CI/CD:** GitHub Actions e configuração de deploy para Render
+
+## Qualidade e testes
+
+O projeto possui testes unitários e de integração para regras de domínio e API, além de testes de navegador para fluxos com câmera e pareamento do celular.
+
+A CI executa em pushes para `main` e pull requests:
+
+1. Instalação das dependências.
+2. Build dos pacotes.
+3. Testes do `core` e do servidor com PostgreSQL.
+4. Testes E2E com Playwright e Chromium.
+
+## Como executar localmente
+
+### Pré-requisitos
+
+- Node.js 22 ou superior
+- npm
+- PostgreSQL
+
+### Instalação
+
+```bash
+git clone https://github.com/MariaEduardaCos/Gestor-Vendas.git
+cd Gestor-Vendas
+npm ci
+cp packages/server/.env.example packages/server/.env
+```
+
+Ajuste `DATABASE_URL` em `packages/server/.env`. Em Linux, o projeto também oferece um PostgreSQL local na porta 5433:
+
+```bash
+npm run db:local
+```
+
+Depois, gere o cliente Prisma, crie/atualize as tabelas e inicie a API e a interface:
+
+```bash
+npm run prisma:generate -w @consultorasync/server
+cd packages/server
+npx prisma db push
+cd ../..
+npm run dev
+```
+
+### Testes
+
+```bash
+npm test
+npm run test:e2e
+```
+
+Os testes do servidor exigem um PostgreSQL de testes configurado conforme a CI e os arquivos de ambiente do projeto.
+
+## Deploy
+
+O arquivo [`render.yaml`](render.yaml) descreve um serviço web no Render que serve API e interface no mesmo endereço, usando PostgreSQL externo. O passo a passo está em [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+Segredos como `DATABASE_URL` e `SESSION_SECRET` devem ficar apenas no ambiente de hospedagem ou em arquivos `.env` locais ignorados pelo Git.
+
+## Estado do projeto
+
+O ConsultoraSync está em desenvolvimento ativo como projeto de Engenharia de Software e possível trabalho final de curso. O fluxo principal já está implementado e testado; as próximas evoluções incluem validar o produto com mais revendedoras e aprofundar a visão financeira que cruza boletos das marcas com recebimentos previstos das clientes.
+
+## Documentação do produto
+
+- [Briefing de produto](_bmad-output/planning-artifacts/briefs/brief-consultorasync-2026-11-09/brief.md)
+- [Regras, pendências e evolução](_bmad-output/planning-artifacts/briefs/brief-consultorasync-2026-11-09/addendum.md)
 - [Especificação do primeiro teste](_bmad-output/planning-artifacts/prds/prd-consultorasync-2026-11-09/primeiro-teste.md)
-- [PRD completo](_bmad-output/planning-artifacts/prds/prd-consultorasync-2026-11-09/prd.md)
 - [Decisões e fórmulas](_bmad-output/planning-artifacts/prds/prd-consultorasync-2026-11-09/decisoes.md)
+- [Deploy](docs/DEPLOY.md)
 
-- [Briefing atual](_bmad-output/planning-artifacts/briefs/brief-consultorasync-2026-11-09/brief.md)
-- [Regras e pendências](_bmad-output/planning-artifacts/briefs/brief-consultorasync-2026-11-09/addendum.md)
-- [Registro da descoberta](_bmad-output/brainstorming/brainstorm-rotina-revendedoras-2026-11-09/.memlog.md)
-- [Análise preparatória](docs/ANALISE_DESCOBERTA_PARA_BRIEFING.md)
-- [Plano arquitetural anterior — revisão pendente](docs/PLANO_ARQUITETURAL_E_ROADMAP.md)
-- [Histórico de decisões](docs/HISTORICO_CONVERSA_E_DECISOES.md)
-- [Proposta original do scanner](artefatos/tcc_projetos_rio_verde_plan.md)
+---
 
-O plano arquitetural e a proposta original do scanner preservam a concepção anterior e devem ser reconciliados com o briefing antes da implementação.
+## English summary
+
+**ConsultoraSync** is a full-stack TypeScript PWA for multi-brand cosmetics resellers. It connects customer orders, supplier purchases, box checking, reserved and ready-to-sell inventory, deliveries, customer accounts, partial payments, collections, and supplier bills in one workflow. The monorepo uses React, Fastify, Prisma, and PostgreSQL, with domain/API tests in Vitest, browser tests in Playwright, and CI on GitHub Actions.
