@@ -26,3 +26,16 @@ export async function entrarComContaDemonstracao(page: Page) {
   await page.getByRole('button', { name: 'Entrar com a conta de demonstração' }).click();
   await expect(page.getByRole('button', { name: 'Entrar com a conta de demonstração' })).toBeHidden();
 }
+
+/** Abre "Conferir caixa" pela tela Hoje e escolhe o pedido indicado, se houver mais de um aberto. */
+export async function abrirConferenciaDoPedido(page: Page, numeroPedido: string) {
+  await page.getByRole('button', { name: 'Conferir caixa' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Conferir caixa da marca' })).toBeVisible();
+
+  const seletorPedido = page.locator('select').filter({ hasText: numeroPedido });
+  if (await seletorPedido.isVisible().catch(() => false)) {
+    const opcao = seletorPedido.locator('option', { hasText: `(Ped: ${numeroPedido})` });
+    await seletorPedido.selectOption((await opcao.getAttribute('value')) ?? '');
+  }
+  await expect(page.getByText(`Ped: #${numeroPedido}`, { exact: true })).toBeVisible();
+}
