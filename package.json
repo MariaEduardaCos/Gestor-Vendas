@@ -7,13 +7,14 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run --workspaces --if-present build",
+    "build": "npm run prisma:generate -w @consultorasync/server && npm run --workspaces --if-present build",
     "test": "npm run --workspaces --if-present test",
     "lint": "npm run --workspaces --if-present lint",
     "start:server": "node packages/server/dist/index.js",
     "start:web": "npm --prefix packages/web run dev",
-    "dev": "npm run build && NODE_ENV=development node packages/server/dist/index.js & npm --prefix packages/web run dev",
+    "dev": "node scripts/dev.mjs",
     "dev:celular": "npm --prefix packages/web run dev:celular",
+    "test:e2e": "npm run build && npm --prefix packages/web run test:e2e",
     "db:local": "bash packages/server/scripts/postgres-local.sh"
   },
   "devDependencies": {

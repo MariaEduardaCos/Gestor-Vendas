@@ -386,7 +386,7 @@ describe('Multi-tenant Isolation and Operational Session Tests', () => {
         where: { id: recA.id },
         data: { titulo: 'Tentativa de Hijack' }
       })
-    ).rejects.toThrow(`não pertence à operação '${operacaoBId}'`);
+    ).rejects.toMatchObject({ code: 'P2025' }); // registro de outra operação: "não encontrado"
 
     // Tenant A tenta reatribuir o recurso para o tenant B através de update (deve ser forçado para operacaoAId)
     const atualizado = await tenantAPrisma.recursoExemplo.update({
@@ -405,6 +405,17 @@ describe('Multi-tenant Isolation and Operational Session Tests', () => {
         data: { nome: 'Operação B Infiltrada' }
       })
     ).rejects.toThrow(`Não é permitido modificar uma operação diferente`);
+  });
+
+  it('dentro de uma transação, enxerga e altera o que a própria transação criou', async () => {
+    const tenantAPrisma = createTenantPrisma(prisma, operacaoAId);
+    await tenantAPrisma.$transaction(async (tx) => {
+      const rec = await tx.recursoExemplo.create({ data: { id: gerarUuidV7(), titulo: 'Na transação' } as any });
+      expect(await tx.recursoExemplo.findUnique({ where: { id: rec.id } })).not.toBeNull();
+      const alterado = await tx.recursoExemplo.update({ where: { id: rec.id }, data: { titulo: 'Alterado' } });
+      expect(alterado.titulo).toBe('Alterado');
+      await tx.recursoExemplo.delete({ where: { id: rec.id } });
+    });
   });
 
   it('onDelete: Restrict em Operador com registros de auditoria impede deleção do operador', async () => {
