@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { VisorLeituraHibrido } from './VisorLeituraHibrido';
+import { PainelPareamentoDesktop } from './PainelPareamentoDesktop';
 
 export interface ConferenciaCaixaModalProps {
   isOpen: boolean;
@@ -57,7 +58,10 @@ export function ConferenciaCaixaModal({
   const [feedbackSucesso, setFeedbackSucesso] = useState<string | null>(null);
 
   // Modo de leitura com câmera / scanner híbrido (S5)
-  const [modoLeituraAtivo, setModoLeituraAtivo] = useState(false);
+  // Como bipar: só pela lista, pela câmera deste aparelho, ou pelo celular pareado
+  // (o celular lê e cada código chega aqui, como se tivesse sido lido nesta tela).
+  const [modoLeitura, setModoLeitura] = useState<'LISTA' | 'CAMERA' | 'CELULAR'>('LISTA');
+  const alternarModo = (modo: 'CAMERA' | 'CELULAR') => setModoLeitura((atual) => (atual === modo ? 'LISTA' : modo));
 
   // Modal S6: Destinação Mandatória ao bipar item de cliente (FR-022, UX-DR2)
   const [modalDestinacaoItem, setModalDestinacaoItem] = useState<{
@@ -94,7 +98,7 @@ export function ConferenciaCaixaModal({
       }
     } else {
       setDadosConferencia(null);
-      setModoLeituraAtivo(false);
+      setModoLeitura('LISTA');
       setModalDestinacaoItem(null);
     }
   }, [isOpen, compraId]);
@@ -428,23 +432,34 @@ export function ConferenciaCaixaModal({
         {/* Corpo Principal: Alternância entre Scanner Híbrido e Lista de Itens */}
         <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-4">
           
-          {/* Botão de Alternar Modo Câmera / Leitor Híbrido Contínuo */}
-          <div className="flex items-center gap-2">
+          {/* Alternar entre a câmera deste aparelho e o celular pareado como leitor */}
+          <div className="flex flex-col sm:flex-row items-stretch gap-2">
             <button
               type="button"
-              onClick={() => setModoLeituraAtivo(!modoLeituraAtivo)}
+              onClick={() => alternarModo('CAMERA')}
               className={`min-h-touch-target flex-1 py-2 px-3 rounded-lg font-bold text-label-strong flex items-center justify-center gap-2 transition-colors ${
-                modoLeituraAtivo
+                modoLeitura === 'CAMERA'
                   ? 'bg-surface-sunken text-ink-primary border border-border-hairline'
                   : 'bg-brand-primary hover:bg-brand-hover text-ink-inverse shadow-sm'
               }`}
             >
-              <span>{modoLeituraAtivo ? '📋 Ocultar Câmera / Ver Apenas Lista' : '📷 Abrir câmera para bipar a caixa'}</span>
+              <span>{modoLeitura === 'CAMERA' ? '📋 Ocultar Câmera / Ver Apenas Lista' : '📷 Abrir câmera para bipar a caixa'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => alternarModo('CELULAR')}
+              className={`min-h-touch-target flex-1 py-2 px-3 rounded-lg font-bold text-label-strong flex items-center justify-center gap-2 transition-colors ${
+                modoLeitura === 'CELULAR'
+                  ? 'bg-surface-sunken text-ink-primary border border-border-hairline'
+                  : 'bg-surface-raised text-ink-primary border border-brand-primary hover:bg-brand-subtle'
+              }`}
+            >
+              <span>{modoLeitura === 'CELULAR' ? '📋 Parar de usar o celular' : '📱 Usar o celular'}</span>
             </button>
           </div>
 
           {/* Visor Híbrido com Câmera Contínua e Filtro Anti-Duplicação 1,5s (FR-009, Story 1.5, S5) */}
-          {modoLeituraAtivo && (
+          {modoLeitura === 'CAMERA' && (
             <div className="border border-border-hairline rounded-lg p-3 bg-surface-subtle">
               <h3 className="text-title-sm font-bold text-ink-primary mb-2 flex items-center gap-2">
                 <span>⚡ Bipagem Contínua da Caixa</span>
@@ -456,6 +471,11 @@ export function ConferenciaCaixaModal({
                 onCodigoLido={handleCodigoLido}
               />
             </div>
+          )}
+
+          {/* Celular pareado: mostra o QR code aqui; cada código lido no celular confere nesta tela */}
+          {modoLeitura === 'CELULAR' && (
+            <PainelPareamentoDesktop sessionToken={sessionToken} onCodigoLido={handleCodigoLido} />
           )}
 
           {/* Lista de Itens Esperados na Caixa */}

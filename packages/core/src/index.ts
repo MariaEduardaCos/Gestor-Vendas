@@ -18,5 +18,6 @@ export * from './domain/codigo-produto.js';
 export * from './domain/cobranca.js';
 export * from './domain/exportacao.js';
 export * from './domain/boleto.js';
+export * from './domain/boleto-regras.js';
 export * from './domain/validade.js';
 export * from './domain/modelo-mensagem.js';

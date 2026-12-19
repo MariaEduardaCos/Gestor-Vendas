@@ -311,6 +311,8 @@ model CompraMarca {
   numero_pedido String?
   observacoes   String?
   status        String   @default("PEDIDO_REGISTRADO")
+  // Como a marca cobra este pedido: "BOLETO" (aparece em "Pedidos sem boleto" até ter um) ou "OUTRO" (cartão ou Pix direto à marca)
+  pagamento_marca String @default("BOLETO")
   data_pedido   DateTime @default(now())
   criado_em     DateTime @default(now())
   atualizado_em DateTime @updatedAt
@@ -521,16 +523,28 @@ model Boleto {
   valor_centavos  Int
   vencimento      DateTime
   linha_digitavel String?
-  status          String    @default("ABERTO") // "ABERTO" | "PAGO"
+  status          String    @default("ABERTO") // "ABERTO" | "PAGO" | "CANCELADO" | "SUBSTITUIDO"
   pago_em         DateTime?
+  // Pagamento: sempre do boleto inteiro; a diferença para o valor tem motivo
+  valor_pago_centavos Int?
+  encargos_centavos   Int       @default(0) // juros e multa pagos; não reduz o ganho das vendas
+  desconto_centavos   Int       @default(0)
+  motivo_diferenca    String? // "JUROS_MULTA" | "DESCONTO" | "OUTRO"
+  // Motivo escrito por ela ao cancelar, substituir ou reabrir
+  motivo_status       String?
+  // Boleto antigo que este substitui (segunda via ou renegociação)
+  substitui_id        String?
   criado_em       DateTime  @default(now())
   atualizado_em   DateTime  @updatedAt
 
-  operacao Operacao     @relation(fields: [operacao_id], references: [id], onDelete: Cascade)
-  marca    Marca?       @relation(fields: [marca_id], references: [id], onDelete: SetNull)
-  compra   CompraMarca? @relation(fields: [compra_id], references: [id], onDelete: SetNull)
+  operacao    Operacao     @relation(fields: [operacao_id], references: [id], onDelete: Cascade)
+  marca       Marca?       @relation(fields: [marca_id], references: [id], onDelete: SetNull)
+  compra      CompraMarca? @relation(fields: [compra_id], references: [id], onDelete: SetNull)
+  substitui   Boleto?      @relation("SubstituicaoBoleto", fields: [substitui_id], references: [id], onDelete: SetNull)
+  substitutos Boleto[]     @relation("SubstituicaoBoleto")
 
   @@index([operacao_id])
   @@index([operacao_id, status, vencimento])
+  @@index([operacao_id, linha_digitavel])
   @@map("boletos")
 }
