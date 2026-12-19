@@ -167,6 +167,30 @@ export class EstoqueItem {
     this.atualizadoEm = new Date().toISOString();
   }
 
+  /**
+   * Baixa de perda (ex.: lote vencido, FR-051): as unidades saem da estante sem mexer em contas.
+   * Só sai da pronta-entrega; unidades reservadas precisam ter a reserva resolvida antes.
+   */
+  public baixarPerda(quantidade: number): void {
+    if (!Number.isInteger(quantidade) || quantidade <= 0) {
+      throw badRequestError('A quantidade da baixa deve ser um número inteiro maior que zero.');
+    }
+    if (this.prontaEntrega < quantidade) {
+      throw new DomainError(
+        createProblemDetails(
+          409,
+          'BAIXA_ABAIXO_DE_RESERVAS',
+          'Baixa Bloqueada por Reservas',
+          `Só ${this.prontaEntrega} unidade(s) estão livres na pronta-entrega. Resolva as reservas deste produto antes de dar baixa em ${quantidade}.`
+        )
+      );
+    }
+    this.prontaEntrega -= quantidade;
+    this.presentes -= quantidade;
+    EstoqueItem.validarInvariante(this.presentes, this.reservados, this.prontaEntrega);
+    this.atualizadoEm = new Date().toISOString();
+  }
+
   public ajustarContagemFisica(novaContagem: number, justificativa: string): void {
     if (!Number.isInteger(novaContagem) || novaContagem < 0) {
       throw badRequestError('A nova contagem física deve ser um número inteiro não negativo.');
