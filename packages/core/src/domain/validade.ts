@@ -19,8 +19,10 @@
  * - A cliente não recebe lembrete de validade. Na venda/reserva aparece um aviso quando o
  *   lote que vai sair vence em até 7 dias.
  *
- * PENDENTE (decisão da Duda): onde entram os lotes sem data na ordem de saída.
- * Aqui eles saem por último (depois de todos os lotes com data), por ordem de entrada.
+ * - Lotes sem data saem por último (depois de todos os lotes com data), por ordem de entrada
+ *   (decisão da Duda em 18/12/2026).
+ * - Saldo que já existia antes da validade vira um lote "SALDO_ANTERIOR", sem data
+ *   (veja reconciliarLotes()).
  */
 
 export const DIAS_AVISO_VALIDADE_PADRAO = 7;
@@ -215,4 +217,82 @@ export function descreverValidade(validade: string, hoje: string): string {
   if (dias === 0) return `vence hoje, ${data}`;
   if (dias === 1) return `vence amanhã, ${data}`;
   return `vence em ${data} (em ${dias} dias)`;
+}
+
+/** Id usado para o saldo que ainda não tem lote gravado (estoque de antes da validade). */
+export const LOTE_SALDO_ANTERIOR = 'SALDO_ANTERIOR';
+
+/** Unidades presentes em lotes vencidos. */
+export function unidadesVencidas(
+  lotes: LoteValidade[],
+  hoje: string,
+  diasAviso = DIAS_AVISO_VALIDADE_PADRAO
+): number {
+  return lotes
+    .filter((l) => l.quantidade > 0 && situacaoValidade(l.validade, hoje, diasAviso) === 'VENCIDO')
+    .reduce((soma, l) => soma + l.quantidade, 0);
+}
+
+export interface ReconciliacaoLotes {
+  /** Unidades presentes que não estão em nenhum lote: viram um lote sem data (SALDO_ANTERIOR). */
+  saldo_sem_lote: number;
+  /** Lotes que perderam unidades porque o estoque saiu por outro caminho (venda, ajuste, entrega). */
+  ajustes: Array<{ lote_id: string; quantidade: number }>;
+  /** Lotes como ficam depois da reconciliação (inclui o lote virtual SALDO_ANTERIOR, se houver). */
+  lotes: LoteValidade[];
+}
+
+/**
+ * Faz a soma dos lotes bater com EstoqueItem.presentes.
+ * - Se sobrar estoque sem lote, ele vira um lote sem data (não é "sem risco": aparece para conferir).
+ * - Se os lotes somarem mais do que há na estante, as unidades que saíram são tiradas
+ *   pela ordem de saída (FEFO), primeiro dos lotes que ainda podem ser vendidos e só depois dos vencidos.
+ */
+export function reconciliarLotes(
+  lotes: LoteValidade[],
+  presentes: number,
+  hoje: string,
+  produtoId?: string,
+  diasAviso = DIAS_AVISO_VALIDADE_PADRAO
+): ReconciliacaoLotes {
+  if (!Number.isInteger(presentes) || presentes < 0) {
+    throw new Error('A quantidade presente deve ser um número inteiro maior ou igual a zero.');
+  }
+  const copia = lotes.filter((l) => l.quantidade > 0).map((l) => ({ ...l }));
+  const soma = copia.reduce((s, l) => s + l.quantidade, 0);
+  const ajustes: Array<{ lote_id: string; quantidade: number }> = [];
+
+  if (soma < presentes) {
+    const saldo = presentes - soma;
+    copia.push({
+      id: LOTE_SALDO_ANTERIOR,
+      produto_id: produtoId ?? copia[0]?.produto_id ?? '',
+      quantidade: saldo,
+      validade: null,
+      entrada_em: '0000-00-00'
+    });
+    return { saldo_sem_lote: saldo, ajustes, lotes: copia };
+  }
+
+  let excesso = soma - presentes;
+  const ordem = ordenarLotesParaSaida(copia);
+  const vendaveis = ordem.filter((l) => situacaoValidade(l.validade, hoje, diasAviso) !== 'VENCIDO');
+  const vencidos = ordem.filter((l) => situacaoValidade(l.validade, hoje, diasAviso) === 'VENCIDO');
+  for (const lote of [...vendaveis, ...vencidos]) {
+    if (excesso === 0) break;
+    const tirar = Math.min(excesso, lote.quantidade);
+    lote.quantidade -= tirar;
+    excesso -= tirar;
+    ajustes.push({ lote_id: lote.id, quantidade: lote.quantidade });
+  }
+  return { saldo_sem_lote: 0, ajustes, lotes: copia.filter((l) => l.quantidade > 0) };
+}
+
+/**
+ * Quantas unidades da pronta-entrega podem sair numa venda, sem contar as vencidas (FR-051).
+ * As vencidas que estão reservadas já estão fora da pronta-entrega.
+ */
+export function prontaEntregaVendavel(prontaEntrega: number, reservados: number, vencidas: number): number {
+  const vencidasNaProntaEntrega = Math.max(0, vencidas - reservados);
+  return Math.max(0, prontaEntrega - vencidasNaProntaEntrega);
 }

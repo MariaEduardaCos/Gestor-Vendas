@@ -7,6 +7,7 @@ import {
   dataBrParaIso,
   hojeNoFuso
 } from '@consultorasync/core';
+import { sincronizarLotes } from '../services/lotes-estoque.js';
 
 interface EstoqueInicialBody {
   produto_id: string;
@@ -349,6 +350,9 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
           }
         });
 
+        // O saldo que já estava na estante vira (ou continua) lote sem data, antes do lote novo.
+        await sincronizarLotes(tx, session.operacaoId, produto.id, antes.presentes, hojeNoFuso(), { iniciar: true });
+
         // Cada entrada vira um lote, com quantidade e validade próprias (FR-050).
         await tx.estoqueLote.create({
           data: {
@@ -477,6 +481,9 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
             pronta_entrega: itemDomain.prontaEntrega
           }
         });
+
+        // Balanço: os lotes acompanham a nova contagem (sobra vira lote sem data; falta sai pela ordem de validade).
+        await sincronizarLotes(tx, session.operacaoId, produto.id, itemDomain.presentes, hojeNoFuso());
 
         const mp = await tx.movimentacaoEstoque.create({
           data: {

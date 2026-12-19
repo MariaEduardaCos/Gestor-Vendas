@@ -5,8 +5,8 @@ import { useSessao } from '../SessaoContext';
 import { useAcoes } from '../AcoesContext';
 
 /**
- * Cartão "Validades" da tela Hoje (FR-050, FR-051) — BASE PARA MODIFICAÇÃO.
- * Vencidos ficam até a baixa. Os que vencem em até 7 dias saem com "Já vi"
+ * Cartão "Validades" da tela Hoje (FR-050, FR-051).
+ * Vencidos ficam até a baixa de perda ("Dar baixa"). Os que vencem em até 7 dias saem com "Já vi"
  * e voltam uma vez no dia em que vencem.
  */
 interface ItemValidade {
@@ -38,6 +38,22 @@ export function CartaoValidades({ onVerEstoque }: { onVerEstoque: () => void }) 
   const vencidos = dados?.vencidos ?? [];
   const proximos = dados?.vencem_em_breve ?? [];
   const total = vencidos.length + proximos.length;
+
+  const darBaixa = async (item: ItemValidade) => {
+    const ok = window.confirm(
+      `Dar baixa em ${item.quantidade} unidade(s) de ${item.produto_nome}, vencidas em ${item.validade_br}? Elas saem da estante como perda, sem mexer em nenhuma conta.`
+    );
+    if (!ok) return;
+    setMarcando(item.lote_id);
+    try {
+      await apiFetch(`/validades/lotes/${item.lote_id}/baixa`, token, { method: 'POST' });
+      notificarAlteracao();
+    } catch (e) {
+      avisar((e as Error).message);
+    } finally {
+      setMarcando(null);
+    }
+  };
 
   const jaVi = async (item: ItemValidade) => {
     setMarcando(item.lote_id);
@@ -73,15 +89,24 @@ export function CartaoValidades({ onVerEstoque }: { onVerEstoque: () => void }) 
       ) : (
         <ul className="divide-y divide-border-hairline">
           {vencidos.map((item) => (
-            <li key={item.lote_id} className="px-4 py-3 flex flex-col gap-1">
-              <span className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold">{item.produto_nome}</span>
-                <span className="inline-block px-2 py-0.5 rounded text-meta font-semibold bg-status-danger-bg text-status-danger">Vencido</span>
+            <li key={item.lote_id} className="px-4 py-3 flex items-center gap-3">
+              <span className="flex-1 min-w-0 flex flex-col gap-1">
+                <span className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold">{item.produto_nome}</span>
+                  <span className="inline-block px-2 py-0.5 rounded text-meta font-semibold bg-status-danger-bg text-status-danger">Vencido</span>
+                </span>
+                <span className="text-meta text-ink-secondary">
+                  {item.quantidade} un. · {descreverValidade(item.validade, dados!.hoje)}
+                </span>
               </span>
-              <span className="text-meta text-ink-secondary">
-                {item.quantidade} un. · {descreverValidade(item.validade, dados!.hoje)}
-              </span>
-              {/* TODO: botão "Dar baixa como perda" quando a rota de baixa existir. */}
+              <button
+                type="button"
+                disabled={marcando === item.lote_id}
+                onClick={() => darBaixa(item)}
+                className="min-h-touch-target px-4 rounded-md border border-status-danger text-status-danger font-semibold shrink-0 disabled:opacity-60"
+              >
+                Dar baixa
+              </button>
             </li>
           ))}
           {proximos.map((item) => (

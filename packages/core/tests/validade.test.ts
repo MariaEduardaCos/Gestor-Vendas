@@ -7,8 +7,13 @@ import {
   planejarSaida,
   montarCartaoValidades,
   descreverValidade,
+  reconciliarLotes,
+  unidadesVencidas,
+  prontaEntregaVendavel,
+  LOTE_SALDO_ANTERIOR,
   type LoteValidade
 } from '../src/domain/validade';
+import { EstoqueItem } from '../src/domain/estoque';
 import { preencherModelo, camposFaltando, MODELOS_MENSAGEM_PADRAO } from '../src/domain/modelo-mensagem';
 
 const HOJE = '2026-12-18';
@@ -140,5 +145,79 @@ describe('Modelos de mensagem', () => {
     const texto = preencherModelo('Oi, {primeiro_nome}! Chegou {produto}.', { nome: 'Bia' });
     expect(texto).toBe('Oi, Bia! Chegou {produto}.');
     expect(camposFaltando(texto)).toEqual(['produto']);
+  });
+});
+
+describe('Reconciliação dos lotes com o estoque', () => {
+  it('estoque sem lote vira um lote sem data (saldo anterior)', () => {
+    const r = reconciliarLotes([lote({ id: 'a', quantidade: 2, validade: '2027-03-01' })], 5, HOJE, 'hidratante');
+    expect(r.saldo_sem_lote).toBe(3);
+    expect(r.lotes.find((l) => l.id === LOTE_SALDO_ANTERIOR)).toMatchObject({ quantidade: 3, validade: null });
+  });
+
+  it('produto sem nenhum lote: todo o saldo fica sem data', () => {
+    const r = reconciliarLotes([], 4, HOJE, 'batom');
+    expect(r.saldo_sem_lote).toBe(4);
+    expect(r.lotes).toHaveLength(1);
+    expect(r.lotes[0].produto_id).toBe('batom');
+  });
+
+  it('venda feita por fora tira do lote que vence primeiro e poupa o vencido', () => {
+    const lotes = [
+      lote({ id: 'vencido', quantidade: 1, validade: '2026-12-01' }),
+      lote({ id: 'cedo', quantidade: 2, validade: '2027-01-10' }),
+      lote({ id: 'tarde', quantidade: 2, validade: '2027-06-10' })
+    ];
+    const r = reconciliarLotes(lotes, 2, HOJE);
+    expect(r.ajustes).toEqual([
+      { lote_id: 'cedo', quantidade: 0 },
+      { lote_id: 'tarde', quantidade: 1 }
+    ]);
+    expect(r.lotes.map((l) => l.id).sort()).toEqual(['tarde', 'vencido']);
+  });
+
+  it('só tira de lote vencido quando não há outro', () => {
+    const lotes = [lote({ id: 'vencido', quantidade: 3, validade: '2026-12-01' }), lote({ id: 'ok', quantidade: 1, validade: '2027-02-01' })];
+    const r = reconciliarLotes(lotes, 1, HOJE);
+    expect(r.ajustes).toEqual([
+      { lote_id: 'ok', quantidade: 0 },
+      { lote_id: 'vencido', quantidade: 1 }
+    ]);
+  });
+
+  it('soma igual não muda nada', () => {
+    const r = reconciliarLotes([lote({ id: 'a', quantidade: 2 })], 2, HOJE);
+    expect(r).toMatchObject({ saldo_sem_lote: 0, ajustes: [] });
+  });
+});
+
+describe('Vencidos fora da venda (FR-051)', () => {
+  it('conta só as unidades de lotes vencidos', () => {
+    const lotes = [
+      lote({ id: 'v1', quantidade: 2, validade: '2026-12-10' }),
+      lote({ id: 'hoje', quantidade: 5, validade: HOJE }),
+      lote({ id: 'sem', quantidade: 1 })
+    ];
+    expect(unidadesVencidas(lotes, HOJE)).toBe(2);
+  });
+
+  it('vencidas saem da pronta-entrega vendável; as reservadas já estão fora', () => {
+    expect(prontaEntregaVendavel(5, 0, 2)).toBe(3);
+    expect(prontaEntregaVendavel(3, 2, 2)).toBe(3);
+    expect(prontaEntregaVendavel(1, 0, 4)).toBe(0);
+  });
+});
+
+describe('Baixa de perda no estoque', () => {
+  const item = () => new EstoqueItem({ operacaoId: 'op', produtoId: 'p', presentes: 5, reservados: 2, prontaEntrega: 3 });
+
+  it('tira da estante e da pronta-entrega, sem mexer nas reservas', () => {
+    const e = item();
+    e.baixarPerda(3);
+    expect({ presentes: e.presentes, reservados: e.reservados, pronta: e.prontaEntrega }).toEqual({ presentes: 2, reservados: 2, pronta: 0 });
+  });
+
+  it('não deixa dar baixa em unidade reservada', () => {
+    expect(() => item().baixarPerda(4)).toThrow(/reservas/);
   });
 });

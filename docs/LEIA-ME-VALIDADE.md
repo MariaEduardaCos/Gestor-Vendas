@@ -1,23 +1,30 @@
-# Validade por lote — base para modificação
+# Validade por lote
 
-Base inicial da validade (FR-050, FR-051), feita a partir das regras combinadas em 18/12/2026.
-Ainda não é a funcionalidade completa: é o esqueleto para você continuar.
+Validade por lote (FR-050, FR-051), a partir das regras combinadas em 18/12/2026.
 
-## O que já tem
+## O que já funciona
 
-- `packages/core/src/domain/validade.ts`: datas em dia/mês/ano, situação do lote
-  (vencido, vence em até 7 dias, ok, sem data), ordem de saída pelo que vence primeiro,
-  plano de saída que pula lote vencido e gera o aviso da venda, e o cartão "Validades".
-- `packages/core/src/domain/modelo-mensagem.ts`: modelos de mensagem prontos com campos
-  `{primeiro_nome}`, `{valor}`, `{data}`, `{produto}`. Os textos são exemplos.
-- `packages/core/tests/validade.test.ts`: 14 testes das regras.
-- `packages/server/prisma/schema.prisma`: modelo `EstoqueLote` (tabela `lotes_estoque`).
-- `POST /api/estoque/:produtoId/entrada` agora aceita `validade` (DD/MM/AAAA, opcional)
-  e grava um lote junto com a entrada.
-- `packages/server/src/routes/validades.ts`: `GET /api/validades` (cartão) e
-  `POST /api/validades/lotes/:id/visto` ("Já vi").
-- `packages/web/src/app/validades/CartaoValidades.tsx`: cartão na tela Hoje.
-- Campo "Validade (dia/mês/ano)" no modal de adicionar ao estoque.
+- **Entrada com validade:** o modal de adicionar ao estoque tem o campo "Validade (dia/mês/ano)".
+  `POST /api/estoque/:produtoId/entrada` aceita `validade` (DD/MM/AAAA, opcional) e grava um lote.
+- **Saldo de antes da validade:** na primeira entrada com lote de um produto, o que já estava na
+  estante vira um lote `SALDO_ANTERIOR`, sem data.
+- **Lotes acompanham a estante:** venda com entrega imediata, entrega de reserva, cancelamento e ajuste de
+  balanço chamam `sincronizarLotes()` (`packages/server/src/services/lotes-estoque.ts`). A regra está em
+  `reconciliarLotes()` no core: sobra vira lote sem data; falta sai pela ordem de validade (FEFO),
+  primeiro dos lotes que ainda podem ser vendidos.
+- **Venda sem vencidos (FR-051):** `POST /api/vendas` recusa com 409 `LOTE_VENCIDO` quando a quantidade só
+  caberia usando unidade vencida.
+- **Aviso na venda:** `GET /api/validades/aviso?produto_id=&quantidade=` diz a validade do lote que vai sair.
+  A tela de venda mostra "este lote vence em DD/MM/AAAA" e quantas unidades vencidas ficam fora.
+- **Cartão Validades na tela Hoje:** `GET /api/validades`. Vencidos ficam até a baixa; os que vencem em até
+  7 dias saem com "Já vi" (`POST /api/validades/lotes/:id/visto`) e voltam uma vez no dia em que vencem.
+- **Baixa de perda:** botão "Dar baixa" no cartão (`POST /api/validades/lotes/:id/baixa`). Tira da estante,
+  grava a movimentação `BAIXA_VENCIDO` e a auditoria, e não mexe em nenhuma conta. Unidade reservada
+  precisa ter a reserva resolvida antes (409).
+- **Modelos de mensagem:** `packages/core/src/domain/modelo-mensagem.ts`, com campos `{primeiro_nome}`,
+  `{valor}`, `{data}`, `{produto}`. Os textos ainda são exemplos.
+
+Testes: `packages/core/tests/validade.test.ts` e `packages/server/tests/validades.test.ts`.
 
 ## Para rodar
 
@@ -25,23 +32,17 @@ Ainda não é a funcionalidade completa: é o esqueleto para você continuar.
 npm install
 npm run prisma:generate -w @consultorasync/server
 npm run prisma:push -w @consultorasync/server   # cria a tabela lotes_estoque
-npm test -w @consultorasync/core
 npm run build
+npm test
 ```
 
-## Próximos passos
+## O que ainda falta
 
-1. Migrar o saldo atual: para cada `EstoqueItem` com presentes > 0, criar um lote
-   `origem = 'SALDO_ANTERIOR'`, sem validade, com a mesma quantidade.
-2. Entrada pela compra da marca (`compras.ts`) e estoque inicial também gravarem lote.
-3. Venda, reserva e entrega usarem `planejarSaida()` para baixar dos lotes certos e
-   mostrar o aviso "Este lote vence em DD/MM/AAAA".
-4. Baixa de perda do lote vencido (`BAIXA_VENCIDO`), sem mexer em contas.
-5. Tela de modelos de mensagem com Copiar (os textos finais virão do print dos seus modelos).
-6. Ajuste de balanço (`/ajuste`) precisa decidir de qual lote tira ou soma.
+1. Conferência da compra da marca gravar um lote `COMPRA` (hoje essas unidades viram lote sem data na
+   próxima sincronização: nada se perde, só não fica marcada a origem).
+2. Tela de modelos de mensagem com Copiar: espera os textos dos seus modelos.
+3. Reserva escolher o lote na hora (hoje o lote só sai quando a entrega acontece).
 
-## Decisões ainda abertas
+## Decisões
 
-- Lotes sem data: aqui eles saem por último. Se preferir outra ordem, mude
-  `ordenarLotesParaSaida()` e o teste correspondente.
-- Textos dos modelos de mensagem.
+- Lotes sem data saem por último, depois de todos os lotes com data (decisão da Duda em 18/12/2026).

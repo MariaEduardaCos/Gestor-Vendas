@@ -6,8 +6,10 @@ import {
   createProblemDetails,
   DomainError,
   EstoqueItem,
-  badRequestError
+  badRequestError,
+  hojeNoFuso
 } from '@consultorasync/core';
+import { garantirSaidaSemVencidos, sincronizarLotes } from '../services/lotes-estoque.js';
 
 interface ItemVendaInput {
   produto_id: string;
@@ -156,6 +158,9 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
               );
             }
 
+            // Unidade de lote vencido não sai em venda nem reserva (FR-051)
+            await garantirSaidaSemVencidos(tx, produto.id, estoqueDb, quantidade, hojeNoFuso(), produto.nome);
+
             // Instancia o domínio para aplicar a regra de transição e invariantes
             const itemDomain = new EstoqueItem({
               id: estoqueDb.id,
@@ -188,6 +193,11 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
                 pronta_entrega: itemDomain.prontaEntrega
               }
             });
+
+            // Saída imediata tira dos lotes pela ordem de validade (FEFO)
+            if (entregaImediata) {
+              await sincronizarLotes(tx, session.operacaoId, produto.id, itemDomain.presentes, hojeNoFuso());
+            }
 
             // Registra movimentação do estoque com rastreabilidade nominal (NFR-003)
             await tx.movimentacaoEstoque.create({
@@ -475,6 +485,8 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
             }
           });
 
+          await sincronizarLotes(tx, session.operacaoId, itemConta.produto_id, itemEstoqueDomain.presentes, hojeNoFuso());
+
           // Registra movimentação de saída por venda
           await tx.movimentacaoEstoque.create({
             data: {
@@ -628,6 +640,8 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
                 pronta_entrega: itemEstoqueDomain.prontaEntrega
               }
             });
+
+            await sincronizarLotes(tx, session.operacaoId, itemConta.produto_id, itemEstoqueDomain.presentes, hojeNoFuso());
 
             await tx.movimentacaoEstoque.create({
               data: {
@@ -783,6 +797,8 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
                 pronta_entrega: itemEstoqueDomain.prontaEntrega
               }
             });
+
+            await sincronizarLotes(tx, session.operacaoId, itemConta.produto_id, itemEstoqueDomain.presentes, hojeNoFuso());
 
             await tx.movimentacaoEstoque.create({
               data: {
