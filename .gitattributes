@@ -1,0 +1,13 @@
+# Ferramentas, agentes e materiais de planejamento não representam a
+# linguagem do produto e não devem distorcer as estatísticas do GitHub.
+.agent/** linguist-vendored
+.agents/** linguist-vendored
+.claude/** linguist-vendored
+.codex/** linguist-vendored
+.gemini/** linguist-vendored
+_bmad/** linguist-vendored
+_bmad-output/** linguist-documentation
+analise-replica/** linguist-documentation
+artefatos/** linguist-documentation
+conversa/** linguist-documentation
+docs/** linguist-documentation
