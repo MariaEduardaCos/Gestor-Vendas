@@ -4,6 +4,7 @@ import { useApiGet, apiFetch, formatarReais, formatarData, ApiError } from '../l
 import { useSessao } from '../app/SessaoContext';
 import { Cartao, Indicador } from '../layout/ui';
 import { VisorLeituraHibrido } from '../components/VisorLeituraHibrido';
+import { extrairTextoDoPdf } from '../lib/pdf-texto';
 
 interface Boleto {
   id: string;
@@ -84,6 +85,8 @@ export function BoletosCartao() {
   const [lido, setLido] = useState<BoletoLido | null>(null);
   const [confirmarParecido, setConfirmarParecido] = useState(false);
   const [pagando, setPagando] = useState<string | null>(null);
+  const [substituindo, setSubstituindo] = useState<string | null>(null);
+  const [lendoPdf, setLendoPdf] = useState(false);
 
   const limpar = () => {
     setDescricao('');
@@ -111,6 +114,24 @@ export function BoletosCartao() {
     if (r.boleto.valorCentavos) setValor((r.boleto.valorCentavos / 100).toFixed(2).replace('.', ','));
     if (r.boleto.vencimento) setVencimento(r.boleto.vencimento);
     setLendo(false);
+  };
+
+  /** Lê o PDF do boleto no navegador e manda só o texto para achar a linha digitável. */
+  const usarPdf = async (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    setErro(null);
+    setLendoPdf(true);
+    try {
+      const texto = await extrairTextoDoPdf(arquivo);
+      const lidoPdf = await apiFetch<BoletoLido | null>('/boletos/ler-pdf', token, { method: 'POST', body: JSON.stringify({ texto }) });
+      if (!lidoPdf) throw new Error('Não achei a linha digitável neste PDF. Se ele for uma foto do boleto, use a câmera.');
+      usarCodigo(lidoPdf.linhaDigitavel, 'camera');
+      if (!descricao.trim()) setDescricao(arquivo.name.replace(/\.pdf$/i, '').slice(0, 120));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível ler o PDF.');
+    } finally {
+      setLendoPdf(false);
+    }
   };
 
   const executar = async (acao: () => Promise<unknown>, mensagem: string) => {
@@ -238,6 +259,21 @@ export function BoletosCartao() {
                 Escanear código do boleto
               </button>
             )}
+            {!lendo && (
+              <label className={`min-h-touch-target rounded-md border border-dashed border-border-strong text-ink-primary font-semibold hover:bg-surface-raised flex items-center justify-center cursor-pointer ${lendoPdf ? 'opacity-60 pointer-events-none' : ''}`}>
+                {lendoPdf ? 'Lendo o PDF…' : 'Adicionar pelo PDF do boleto'}
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="sr-only"
+                  disabled={lendoPdf}
+                  onChange={(e) => {
+                    usarPdf(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
             {lido && (
               <p role="status" className="p-2 rounded-md bg-status-available-bg text-status-available text-meta">
                 Boleto lido{lido.bancoNome ? ` · ${lido.bancoNome}` : ''}
@@ -330,6 +366,27 @@ export function BoletosCartao() {
                 <button type="button" disabled={salvando} className="min-h-[44px] px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong disabled:opacity-60"
                   onClick={() => setPagando(b.id)}>
                   Marcar como pago
+                </button>
+              )}
+              {substituindo === b.id ? (
+                <FormSubstituicao
+                  b={b}
+                  salvando={salvando}
+                  onCancelar={() => setSubstituindo(null)}
+                  onSubstituir={async (corpo) => {
+                    const ok = await executar(
+                      () => apiFetch(`/boletos/${b.id}/substituir`, token, { method: 'POST', body: JSON.stringify(corpo) }),
+                      corpo.novos.length > 1
+                        ? `Boleto "${b.descricao}" renegociado em ${corpo.novos.length} boletos.`
+                        : `Boleto "${b.descricao}" trocado pela segunda via.`
+                    );
+                    if (ok) setSubstituindo(null);
+                  }}
+                />
+              ) : (
+                <button type="button" disabled={salvando} className={botaoSecundario}
+                  onClick={() => { setPagando(null); setSubstituindo(b.id); }}>
+                  2ª via ou renegociação
                 </button>
               )}
               <button type="button" disabled={salvando} className={botaoSecundario}
@@ -474,6 +531,129 @@ function FormPagamento({ b, salvando, onPagar, onCancelar }: {
         onClick={() => onPagar({ data_pagamento: data, valor_pago_centavos: centavos ?? b.valor_centavos, motivo_diferenca: diferenca === 0 ? null : motivo || null })}>
         Confirmar pagamento
       </button>
+    </div>
+  );
+}
+
+interface NovoBoletoForm {
+  valor: string;
+  vencimento: string;
+  linha: string;
+}
+
+/**
+ * Segunda via (1 boleto novo) ou renegociação (1 a 12 boletos novos).
+ * O boleto antigo sai dos totais e fica no histórico como "Substituído".
+ */
+function FormSubstituicao({ b, salvando, onSubstituir, onCancelar }: {
+  b: Boleto;
+  salvando: boolean;
+  onSubstituir: (corpo: {
+    tipo: 'SEGUNDA_VIA' | 'RENEGOCIACAO';
+    motivo: string;
+    novos: Array<{ valor_centavos: number; vencimento: string; linha_digitavel: string | null }>;
+  }) => void;
+  onCancelar: () => void;
+}) {
+  const [tipo, setTipo] = useState<'SEGUNDA_VIA' | 'RENEGOCIACAO'>('SEGUNDA_VIA');
+  const [motivo, setMotivo] = useState('');
+  const [novos, setNovos] = useState<NovoBoletoForm[]>([
+    { valor: (b.valor_centavos / 100).toFixed(2).replace('.', ','), vencimento: '', linha: '' }
+  ]);
+  const [erro, setErro] = useState<string | null>(null);
+
+  const mudar = (i: number, campoNovo: keyof NovoBoletoForm, texto: string) => {
+    setNovos((atuais) => atuais.map((n, j) => {
+      if (j !== i) return n;
+      const novo = { ...n, [campoNovo]: texto };
+      // A linha digitável preenche valor e vencimento, como no cadastro.
+      if (campoNovo === 'linha') {
+        const r = lerCodigoBoleto(texto, hojeNoFuso());
+        if (r.ok) {
+          if (r.boleto.valorCentavos) novo.valor = (r.boleto.valorCentavos / 100).toFixed(2).replace('.', ',');
+          if (r.boleto.vencimento) novo.vencimento = r.boleto.vencimento;
+        }
+      }
+      return novo;
+    }));
+  };
+
+  const trocarTipo = (t: 'SEGUNDA_VIA' | 'RENEGOCIACAO') => {
+    setTipo(t);
+    if (t === 'SEGUNDA_VIA') setNovos((atuais) => atuais.slice(0, 1));
+  };
+
+  const total = novos.reduce((soma, n) => soma + (lerValor(n.valor) ?? 0), 0);
+
+  const confirmar = () => {
+    if (motivo.trim().length < 3) return setErro('Conte o motivo, por exemplo "venceu e a marca mandou outro".');
+    const corpo = [];
+    for (const [i, n] of novos.entries()) {
+      const centavos = lerValor(n.valor);
+      if (centavos === null) return setErro(`Informe o valor do boleto novo ${i + 1}.`);
+      if (!n.vencimento) return setErro(`Informe o vencimento do boleto novo ${i + 1}.`);
+      corpo.push({ valor_centavos: centavos, vencimento: n.vencimento, linha_digitavel: n.linha.trim() || null });
+    }
+    setErro(null);
+    onSubstituir({ tipo, motivo: motivo.trim(), novos: corpo });
+  };
+
+  return (
+    <div className="w-full flex flex-col gap-3 p-3 rounded-md bg-surface-sunken">
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo de troca">
+        {(['SEGUNDA_VIA', 'RENEGOCIACAO'] as const).map((t) => (
+          <button key={t} type="button" role="radio" aria-checked={tipo === t} onClick={() => trocarTipo(t)}
+            className={`min-h-[44px] px-3 rounded-md border text-label-strong ${tipo === t ? 'border-brand-primary bg-brand-subtle text-brand-primary' : 'border-border-strong bg-surface-raised text-ink-primary'}`}>
+            {t === 'SEGUNDA_VIA' ? 'Segunda via (1 boleto)' : 'Renegociação (vários)'}
+          </button>
+        ))}
+      </div>
+      <label className="text-meta text-ink-secondary">
+        Motivo
+        <input className={campo} value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={200}
+          placeholder={tipo === 'SEGUNDA_VIA' ? 'Ex.: venceu e a marca mandou outro' : 'Ex.: dividi em 3 vezes com a marca'} />
+      </label>
+      {novos.map((n, i) => (
+        <div key={i} className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-md bg-surface-raised border border-border-hairline">
+          <span className="sm:col-span-3 text-label-strong">Boleto novo {novos.length > 1 ? `${i + 1} de ${novos.length}` : ''}</span>
+          <label className="text-meta text-ink-secondary">
+            Valor (R$)
+            <input className={campo} value={n.valor} onChange={(e) => mudar(i, 'valor', e.target.value)} inputMode="decimal" />
+          </label>
+          <label className="text-meta text-ink-secondary">
+            Vencimento
+            <input className={campo} type="date" value={n.vencimento} onChange={(e) => mudar(i, 'vencimento', e.target.value)} />
+          </label>
+          <label className="text-meta text-ink-secondary">
+            Linha digitável (opcional)
+            <input className={campo} value={n.linha} onChange={(e) => mudar(i, 'linha', e.target.value)} inputMode="numeric" />
+          </label>
+          {novos.length > 1 && (
+            <button type="button" className="sm:col-span-3 text-meta text-status-alert underline min-h-[36px] text-left"
+              onClick={() => setNovos((atuais) => atuais.filter((_, j) => j !== i))}>
+              Tirar este boleto
+            </button>
+          )}
+        </div>
+      ))}
+      {tipo === 'RENEGOCIACAO' && novos.length < 12 && (
+        <button type="button" className={botaoSecundario}
+          onClick={() => setNovos((atuais) => [...atuais, { valor: '', vencimento: '', linha: '' }])}>
+          + Mais um boleto
+        </button>
+      )}
+      <p className="text-meta text-ink-secondary">
+        Total dos novos: <span className="font-bold text-ink-primary tabular-nums">{formatarReais(total)}</span> (antes: {formatarReais(b.valor_centavos)}).
+        O boleto antigo sai dos totais e fica em "Cancelados e substituídos".
+      </p>
+      {erro && <p role="alert" className="text-meta text-status-alert">{erro}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={botaoSecundario} onClick={onCancelar}>Voltar</button>
+        <button type="button" disabled={salvando} onClick={confirmar}
+          className="min-h-[44px] px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong disabled:opacity-60">
+          {tipo === 'SEGUNDA_VIA' ? 'Trocar pela segunda via' : `Renegociar em ${novos.length} boleto(s)`}
+        </button>
+      </div>
     </div>
   );
 }
