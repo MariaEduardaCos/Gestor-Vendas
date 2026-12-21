@@ -1,5 +1,6 @@
-import { Check, Eye, PackageCheck, RotateCcw, Wallet, X } from 'lucide-react';
+import { Check, Eye, PackageCheck, Receipt, RotateCcw, Wallet, X } from 'lucide-react';
 import type { ContaDTO } from '../../types/cliente';
+import type { AlvoRecibo } from '../../types/recibo';
 import { formatarData, formatarReais } from '../../lib/api';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -17,6 +18,7 @@ export interface ContaCardProps {
   onSolicitarCancelamento: (alvo: { contaId: string; itemId: string; nome: string }) => void;
   onSolicitarEstorno: (alvo: { id: string; valor: number }) => void;
   onResolverExcedente: (excedenteId: string, acao: 'DEVOLVER_DINHEIRO' | 'CONVERTER_CREDITO') => void;
+  onAbrirRecibo: (alvo: AlvoRecibo) => void;
 }
 
 export function ContaCard({
@@ -31,7 +33,8 @@ export function ContaCard({
   onEntregarTudo,
   onSolicitarCancelamento,
   onSolicitarEstorno,
-  onResolverExcedente
+  onResolverExcedente,
+  onAbrirRecibo
 }: ContaCardProps) {
   const pendente = Math.max(0, conta.valor_total - conta.total_pago);
   const cobravelHoje = conta.saldo_cobravel_hoje ?? 0;
@@ -75,15 +78,24 @@ export function ContaCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button
-          size="sm"
-          variant={visaoSemAguardados ? 'default' : 'outline'}
-          onClick={onAlternarVisao}
-          className={visaoSemAguardados ? 'bg-status-waiting hover:bg-status-waiting/90' : ''}
-        >
-          {visaoSemAguardados ? <Check className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          {visaoSemAguardados ? 'Só o que já chegou (ativo)' : 'Ver apenas o que já chegou'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={visaoSemAguardados ? 'default' : 'outline'}
+            onClick={onAlternarVisao}
+            className={visaoSemAguardados ? 'bg-status-waiting hover:bg-status-waiting/90' : ''}
+          >
+            {visaoSemAguardados ? <Check className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {visaoSemAguardados ? 'Só o que já chegou (ativo)' : 'Ver apenas o que já chegou'}
+          </Button>
+
+          {conta.total_pago > 0 && (
+            <Button size="sm" variant="outline" onClick={() => onAbrirRecibo({ contaId: conta.id })}>
+              <Receipt className="h-4 w-4" />
+              Recibo
+            </Button>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {itensReservados.length > 0 && (
@@ -266,14 +278,20 @@ export function ContaCard({
                   </div>
 
                   {!isEstornado && (
-                    <Button
-                      size="sm"
-                      variant="destructiveOutline"
-                      onClick={() => onSolicitarEstorno({ id: pag.id, valor: pag.valor_pago_centavos })}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Estornar
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="sm" variant="outline" onClick={() => onAbrirRecibo({ contaId: conta.id, pagamentoId: pag.id })}>
+                        <Receipt className="h-3.5 w-3.5" />
+                        Recibo
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructiveOutline"
+                        onClick={() => onSolicitarEstorno({ id: pag.id, valor: pag.valor_pago_centavos })}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Estornar
+                      </Button>
+                    </div>
                   )}
                 </div>
               );

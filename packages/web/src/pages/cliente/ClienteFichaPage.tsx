@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Edit3, Plus, RotateCcw, ShoppingBag, Trash2 } from 'lucide-react';
+import { ArrowLeft, Edit3, Plus, Receipt, RotateCcw, ShoppingBag, Trash2 } from 'lucide-react';
 import { useSessao } from '../../app/SessaoContext';
 import { useAcoes } from '../../app/AcoesContext';
 import { formatarData, formatarReais } from '../../lib/api';
 import type { ClienteFichaDTO, ContaDTO } from '../../types/cliente';
+import type { AlvoRecibo } from '../../types/recibo';
+import { ReciboModal } from '../../components/ReciboModal';
+import { BotaoMensagem } from '../../app/mensagens/BotaoMensagem';
+import { valoresItens } from '../../app/mensagens/modelos';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
@@ -58,6 +62,15 @@ export function ClienteFichaPage() {
   const [pagamentoParaEstornar, setPagamentoParaEstornar] = useState<{ id: string; valor: number } | null>(null);
   const [motivoEstorno, setMotivoEstorno] = useState('');
   const [estornandoPagamento, setEstornandoPagamento] = useState(false);
+
+  const [ultimoPagamento, setUltimoPagamento] = useState<{
+    valorCentavos: number;
+    saldoCentavos: number;
+    itens: Array<{ quantidade: number; produto_nome?: string }>;
+    contaId?: string;
+    pagamentoId?: string;
+  } | null>(null);
+  const [reciboAlvo, setReciboAlvo] = useState<AlvoRecibo | null>(null);
 
   const authHeaders = useCallback(
     (comJson = false): Record<string, string> => {
@@ -293,6 +306,14 @@ export function ClienteFichaPage() {
         const errorData = await res.json().catch(() => null);
         throw new Error(errorData?.detail || 'Erro ao registrar pagamento.');
       }
+      const dadosPagamento = await res.json().catch(() => null);
+      setUltimoPagamento({
+        valorCentavos,
+        saldoCentavos: Math.max(0, contaParaPagar.valor_total - contaParaPagar.total_pago - valorCentavos),
+        itens: contaParaPagar.itens ?? [],
+        contaId: contaParaPagar.id,
+        pagamentoId: dadosPagamento?.pagamento?.id
+      });
       await carregarFicha();
       setContaParaPagar(null);
       setValorPagamento('');
@@ -416,6 +437,17 @@ export function ClienteFichaPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <BotaoMensagem
+              cliente={{ nome: ficha.nome, telefone: ficha.telefone }}
+              valores={{
+                valor: resumo.totalAberto > 0 ? formatarReais(resumo.totalAberto) : '',
+                saldo: formatarReais(resumo.totalAberto),
+                itens: valoresItens(ficha.encomendas.flatMap((e) => e.itens ?? []))
+              }}
+              categoriaSugerida={resumo.totalAberto > 0 ? 'LEMBRETE_VENCIMENTO' : 'GERAL'}
+              rotulo="WhatsApp"
+              variante="cobrar"
+            />
             <Button variant="outline" onClick={() => acoes.novaEncomenda({ id: ficha.id, nome: ficha.nome })}>
               <Plus className="h-4 w-4" />
               Encomenda
@@ -438,11 +470,51 @@ export function ClienteFichaPage() {
       )}
 
       {sucesso && (
-        <div className="p-3.5 rounded-md bg-status-available-bg border border-status-available/30 text-status-available text-body-md font-medium flex items-center justify-between gap-2">
+        <div className="p-3.5 rounded-md bg-status-available-bg border border-status-available/30 text-status-available text-body-md font-medium flex flex-wrap items-center justify-between gap-2">
           <span>{sucesso}</span>
-          <button type="button" onClick={() => setSucesso(null)} className="font-bold px-2">
-            ✕
-          </button>
+          <div className="flex items-center gap-2">
+            {ultimoPagamento && (
+              <BotaoMensagem
+                cliente={{ nome: ficha.nome, telefone: ficha.telefone }}
+                valores={{
+                  valor: formatarReais(ultimoPagamento.valorCentavos),
+                  saldo: formatarReais(ultimoPagamento.saldoCentavos),
+                  itens: valoresItens(ultimoPagamento.itens)
+                }}
+                categoriaSugerida="AGRADECIMENTO_PAGAMENTO"
+                rotulo="Agradecer no WhatsApp"
+                variante="compacto"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSucesso(null);
+                setUltimoPagamento(null);
+              }}
+              className="font-bold px-2"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {ultimoPagamento?.contaId && (
+        <div className="p-3.5 rounded-md bg-surface-sunken border border-border-hairline flex flex-wrap items-center justify-between gap-3">
+          <span className="text-body-md font-medium text-ink-primary">Quer mandar o recibo desse pagamento para a cliente?</span>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => setReciboAlvo({ contaId: ultimoPagamento.contaId!, pagamentoId: ultimoPagamento.pagamentoId })}
+            >
+              <Receipt className="h-4 w-4" />
+              Gerar recibo
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setUltimoPagamento(null)}>
+              Dispensar
+            </Button>
+          </div>
         </div>
       )}
 
@@ -494,6 +566,7 @@ export function ClienteFichaPage() {
                           setMotivoEstorno('');
                         }}
                         onResolverExcedente={handleResolverExcedente}
+                        onAbrirRecibo={setReciboAlvo}
                       />
                     ))}
                   </div>
@@ -551,7 +624,7 @@ export function ClienteFichaPage() {
                   </p>
                 ) : (
                   <div className="divide-y divide-border-hairline">
-                    {resumo.pagamentos.map(({ pag }) => {
+                    {resumo.pagamentos.map(({ contaId, pag }) => {
                       const isEstornado = pag.status === 'ESTORNADO';
                       return (
                         <div
@@ -579,17 +652,23 @@ export function ClienteFichaPage() {
                           </div>
 
                           {!isEstornado && (
-                            <Button
-                              size="sm"
-                              variant="destructiveOutline"
-                              onClick={() => {
-                                setPagamentoParaEstornar({ id: pag.id, valor: pag.valor_pago_centavos });
-                                setMotivoEstorno('');
-                              }}
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              Estornar
-                            </Button>
+                            <div className="flex items-center gap-1.5">
+                              <Button size="sm" variant="outline" onClick={() => setReciboAlvo({ contaId, pagamentoId: pag.id })}>
+                                <Receipt className="h-3.5 w-3.5" />
+                                Recibo
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructiveOutline"
+                                onClick={() => {
+                                  setPagamentoParaEstornar({ id: pag.id, valor: pag.valor_pago_centavos });
+                                  setMotivoEstorno('');
+                                }}
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                Estornar
+                              </Button>
+                            </div>
                           )}
                         </div>
                       );
@@ -795,6 +874,7 @@ export function ClienteFichaPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ReciboModal alvo={reciboAlvo} onClose={() => setReciboAlvo(null)} apiBaseUrl="/api" sessionToken={token ?? undefined} />
     </div>
   );
 }
