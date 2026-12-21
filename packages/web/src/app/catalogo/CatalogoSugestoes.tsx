@@ -14,13 +14,15 @@ interface Props {
   /** Altura da lista com rolagem. */
   classeLista?: string;
   autoFocus?: boolean;
+  /** Avisa o termo buscado (ex.: pré-preencher o código no cadastro manual). */
+  onTermoChange?: (termo: string) => void;
 }
 
 /**
  * Catálogo virtual: a campanha atual das marcas da revendedora, na ordem da vitrine, pronta
  * para usar sem nenhuma sincronização. Nada é copiado para a conta até ela tocar num item.
  */
-export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72', autoFocus }: Props) {
+export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72', autoFocus, onTermoChange }: Props) {
   const { token } = useSessao();
   const [termo, setTermo] = useState('');
   const [termoAplicado, setTermoAplicado] = useState('');
@@ -102,7 +104,10 @@ export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72
       <input
         type="search"
         value={termo}
-        onChange={(e) => setTermo(e.target.value)}
+        onChange={(e) => {
+          setTermo(e.target.value);
+          onTermoChange?.(e.target.value.trim());
+        }}
         autoFocus={autoFocus}
         placeholder="Nome ou código do produto"
         aria-label="Buscar no catálogo das suas marcas"
@@ -154,6 +159,34 @@ export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72
                 : `${resposta.total} produtos no catálogo da campanha`}
             </span>
           )}
+          {(resposta?.seus_produtos?.length ?? 0) > 0 && (
+            <div className="rounded-md border border-border-hairline bg-surface-sunken p-2">
+              <p className="text-meta font-semibold text-ink-primary px-1 pb-1">Já está no seu estoque</p>
+              <ul className="flex flex-col divide-y divide-border-hairline" aria-label="Produtos que você já tem">
+                {resposta!.seus_produtos!.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => onEscolher(p)}
+                      className="w-full text-left min-h-touch-target py-2 px-1 flex items-center gap-3 hover:bg-surface-raised rounded-md"
+                    >
+                      <FotoProduto url={p.imagem_url} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-body-md font-semibold text-ink-primary line-clamp-2">
+                          {p.nome}
+                          {p.variante ? ` — ${p.variante}` : ''}
+                        </span>
+                        <span className="block text-meta text-ink-secondary truncate">
+                          {[p.marca_nome, p.codigo_revista && `Cód. ${p.codigo_revista}`].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-meta font-semibold text-status-available">Já é seu</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <ul className={`${classeLista} overflow-y-auto flex flex-col divide-y divide-border-hairline pr-1`} aria-label="Catálogo das suas marcas">
             {itens.map((s) => (
               <li key={s.referencia_id}>
@@ -184,9 +217,11 @@ export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72
                 </button>
               </li>
             ))}
-            {!carregando && resposta && itens.length === 0 && (
+            {!carregando && resposta && itens.length === 0 && (resposta.seus_produtos?.length ?? 0) === 0 && (
               <li className="p-3 text-center text-meta text-ink-secondary">
-                {termoAplicado ? `Nada no catálogo com "${termoAplicado}".` : 'Nenhum produto no catálogo.'}
+                {termoAplicado
+                  ? `Nada no catálogo nem no seu estoque com "${termoAplicado}". Você pode criar o produto manualmente — o código buscado já vai preenchido.`
+                  : 'Nenhum produto no catálogo.'}
               </li>
             )}
             {resposta?.tem_mais && (

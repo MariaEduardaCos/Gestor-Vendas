@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { CatalogoSugestoes } from '../app/catalogo/CatalogoSugestoes';
 import type { ProdutoDTO } from '../types/produto';
 
@@ -7,12 +7,13 @@ interface Props {
   onClose: () => void;
   /** Produto escolhido no catálogo (já é da conta). */
   onEscolhido: (produto: ProdutoDTO) => void;
-  /** Abrir o cadastro manual. */
-  onCriarManual: () => void;
+  /** Abrir o cadastro manual, com o termo buscado (código) para pré-preencher. */
+  onCriarManual: (termoBuscado: string) => void;
 }
 
 /** Novo produto: primeiro o catálogo das marcas dela; o cadastro à mão fica como alternativa. */
 export function NovoProdutoModal({ isOpen, onClose, onEscolhido, onCriarManual }: Props) {
+  const [termoBuscado, setTermoBuscado] = useState('');
   useEffect(() => {
     if (!isOpen) return;
     const aoTeclar = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -48,13 +49,13 @@ export function NovoProdutoModal({ isOpen, onClose, onEscolhido, onCriarManual }
         </div>
 
         <div className="p-4 overflow-y-auto flex-1">
-          <CatalogoSugestoes onEscolher={onEscolhido} classeLista="max-h-[55vh]" autoFocus />
+          <CatalogoSugestoes onEscolher={onEscolhido} classeLista="max-h-[55vh]" autoFocus onTermoChange={setTermoBuscado} />
         </div>
 
         <div className="p-4 border-t border-border-hairline bg-surface-sunken">
           <button
             type="button"
-            onClick={onCriarManual}
+            onClick={() => onCriarManual(termoBuscado)}
             className="w-full min-h-touch-target rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse font-bold text-label-strong"
           >
             Criar produto manualmente
