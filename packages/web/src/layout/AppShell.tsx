@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Search } from 'lucide-react';
 import { Icone, type NomeIcone } from './Icone';
 import { useSessao } from '../app/SessaoContext';
 import { useAcoes } from '../app/AcoesContext';
+import { CommandPalette } from '../components/CommandPalette';
 
 interface ItemMenu {
   para: string;
@@ -65,6 +67,7 @@ export function AppShell() {
   const acoes = useAcoes();
   const { pathname } = useLocation();
   const [menuMaisAberto, setMenuMaisAberto] = useState(false);
+  const [buscaRapidaAberta, setBuscaRapidaAberta] = useState(false);
 
   const paginaAtual = TODOS.find((i) => (i.para === '/' ? pathname === '/' : pathname.startsWith(i.para)));
   const nomeOperador = sessao?.operador_nome ?? '…';
@@ -111,6 +114,19 @@ export function AppShell() {
               <span className="lg:hidden text-brand-primary">ConsultoraSync</span>
               <span className="hidden lg:inline text-ink-secondary">{paginaAtual?.rotulo}</span>
             </p>
+            <button
+              type="button"
+              onClick={() => setBuscaRapidaAberta(true)}
+              className="hidden md:flex items-center justify-between gap-3 w-64 lg:w-80 min-h-[38px] px-3 rounded-md border border-border-hairline bg-surface-base text-meta text-ink-secondary hover:border-border-strong transition-colors"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Search className="h-4 w-4 shrink-0 text-ink-muted" />
+                <span className="truncate">Buscar cliente ou ação...</span>
+              </span>
+              <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface-raised border border-border-hairline text-ink-muted">
+                Ctrl K
+              </kbd>
+            </button>
             <div className="hidden sm:flex items-center gap-2">
               <button type="button" onClick={() => acoes.novaEncomenda()} className="min-h-[40px] px-3 rounded-md border border-border-strong text-label-strong hover:bg-surface-sunken">
                 + Encomenda
@@ -182,6 +198,7 @@ export function AppShell() {
           </div>
         </div>
       )}
+      <CommandPalette open={buscaRapidaAberta} onOpenChange={setBuscaRapidaAberta} />
     </div>
   );
 }

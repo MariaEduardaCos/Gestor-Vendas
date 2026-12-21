@@ -1,11 +1,10 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useSessao } from './SessaoContext';
 import { SeletorClienteModal } from './SeletorClienteModal';
 import { ClienteDrawer } from '../components/ClienteDrawer';
-import { ClienteFichaModal } from '../components/ClienteFichaModal';
 import { EncomendaModal } from '../components/EncomendaModal';
 import { CompraMarcaModal } from '../components/CompraMarcaModal';
-import { ConferenciaCaixaModal } from '../components/ConferenciaCaixaModal';
 import { VendaModal } from '../components/VendaModal';
 import { formatarReais } from '../lib/api';
 import type { ClienteDTO } from '../types/cliente';
@@ -29,18 +28,16 @@ const AcoesContext = createContext<AcoesContextValue | null>(null);
  * para que possam ser abertos de qualquer página, no computador ou no celular.
  */
 export function AcoesProvider({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
   const { token, notificarAlteracao } = useSessao();
   const tk = token ?? undefined;
 
   const [aviso, setAviso] = useState<string | null>(null);
   const [drawerCliente, setDrawerCliente] = useState(false);
-  const [fichaId, setFichaId] = useState<string | null>(null);
   const [encomendaCliente, setEncomendaCliente] = useState<ClienteRef | null>(null);
   const [seletorEncomenda, setSeletorEncomenda] = useState(false);
   const [venda, setVenda] = useState<{ cliente: ClienteRef | null } | null>(null);
   const [pedidoMarca, setPedidoMarca] = useState(false);
-  const [conferencia, setConferencia] = useState<{ compraId: string | null } | null>(null);
-  const [versaoFicha, setVersaoFicha] = useState(0);
   // De onde o cadastro rápido foi aberto, para devolver a cliente nova ao fluxo certo.
   const [aposCadastro, setAposCadastro] = useState<'venda' | 'encomenda' | null>(null);
   const [clienteNovoVenda, setClienteNovoVenda] = useState<ClienteRef | null>(null);
@@ -52,7 +49,6 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
 
   const alterou = (mensagem?: string) => {
     notificarAlteracao();
-    setVersaoFicha((v) => v + 1);
     if (mensagem) avisar(mensagem);
   };
 
@@ -63,14 +59,14 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
 
   const valor: AcoesContextValue = {
     novaCliente: () => setDrawerCliente(true),
-    abrirFicha: (id) => setFichaId(id),
+    abrirFicha: (id) => navigate(`/clientes/${id}`),
     novaEncomenda,
     novaVenda: (cliente) => {
       setClienteNovoVenda(null);
       setVenda({ cliente: cliente ?? null });
     },
     novoPedidoMarca: () => setPedidoMarca(true),
-    conferirCaixa: (compraId) => setConferencia({ compraId: compraId ?? null }),
+    conferirCaixa: (compraId) => navigate(compraId ? `/pedidos/${compraId}/conferencia` : '/pedidos/conferencia'),
     avisar
   };
 
@@ -106,20 +102,6 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
         />
       )}
 
-      <ClienteFichaModal
-        clienteId={fichaId}
-        isOpen={!!fichaId}
-        sessionToken={tk}
-        refreshKey={versaoFicha}
-        onClose={() => setFichaId(null)}
-        onAbrirEncomenda={(c) => setEncomendaCliente(c)}
-        onClienteAtualizado={() => alterou()}
-        onClienteExcluido={() => {
-          setFichaId(null);
-          alterou('Cliente excluída.');
-        }}
-      />
-
       <EncomendaModal
         isOpen={!!encomendaCliente}
         cliente={encomendaCliente}
@@ -150,14 +132,6 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
         sessionToken={tk}
         onClose={() => setPedidoMarca(false)}
         onCompraRegistrada={(c) => alterou(`Pedido à ${c.marca_nome} registrado com ${c.quantidade_total_itens} itens.`)}
-      />
-
-      <ConferenciaCaixaModal
-        isOpen={!!conferencia}
-        compraId={conferencia?.compraId ?? null}
-        sessionToken={tk}
-        onClose={() => setConferencia(null)}
-        onConferenciaAtualizada={() => alterou('Conferência registrada e estoque atualizado.')}
       />
       {/* Por último: o cadastro rápido abre por cima da venda ou da encomenda em andamento. */}
       <ClienteDrawer
