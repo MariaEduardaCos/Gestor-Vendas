@@ -9,8 +9,9 @@ services:
     branch: main
     buildCommand: npm ci --include=dev && npm run prisma:generate -w @consultorasync/server && npm run build
     # Migrations formais (histórico em packages/server/prisma/migrations).
-    # Banco que já existia antes das migrations: ver docs/MIGRACOES.md (resolve da baseline, uma vez).
-    startCommand: cd packages/server && npx prisma migrate deploy && node dist/index.js
+    # O script aplica migrate deploy e, se o banco já existia antes das migrations (P3005),
+    # sincroniza sem apagar dados e registra a baseline automaticamente uma única vez.
+    startCommand: node scripts/start-render.mjs
     healthCheckPath: /api/auth/config
     envVars:
       - key: NODE_VERSION
