@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
 import { useApiGet, apiFetch, formatarReais, formatarData } from '../lib/api';
 import { useSessao } from '../app/SessaoContext';
 import { EspelhoPedido, type LinhaEspelho } from '../components/EspelhoPedido';
 import { useAcoes } from '../app/AcoesContext';
-import { Botao, CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Situacao, Tabela } from '../layout/ui';
+import { Botao, CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Situacao } from '../layout/ui';
+import { DataTable } from '../components/ui/data-table';
 import type { CompraListagem } from '../types/gestao';
 
 type Filtro = 'chegar' | 'conferidos' | 'todos';
@@ -16,6 +18,73 @@ export function PedidosPage() {
 
   const lista = (dados ?? []).filter((p) =>
     filtro === 'todos' ? true : filtro === 'conferidos' ? p.status === 'CONFERIDA' : p.status !== 'CONFERIDA' && p.status !== 'CANCELADA'
+  );
+
+  const colunas = useMemo<ColumnDef<CompraListagem, unknown>[]>(
+    () => [
+      {
+        accessorKey: 'marca_nome',
+        header: 'Marca',
+        cell: ({ row }) => (
+          <span className="font-semibold text-ink-primary">
+            {row.original.marca_nome}
+            {row.original.numero_pedido ? ` · nº ${row.original.numero_pedido}` : ''}
+          </span>
+        )
+      },
+      {
+        accessorKey: 'data_pedido',
+        header: 'Data do pedido',
+        cell: ({ row }) => <span className="text-ink-secondary">{formatarData(row.original.data_pedido)}</span>
+      },
+      {
+        accessorKey: 'quantidade_itens_clientes',
+        header: 'Para clientes',
+        meta: { align: 'right' }
+      },
+      {
+        accessorKey: 'quantidade_itens_pronta_entrega',
+        header: 'Pronta-entrega',
+        meta: { align: 'right' }
+      },
+      {
+        accessorKey: 'quantidade_total_itens',
+        header: 'Itens',
+        meta: { align: 'right' },
+        cell: ({ row }) => <span className="font-semibold">{row.original.quantidade_total_itens}</span>
+      },
+      {
+        accessorKey: 'custo_total_centavos',
+        header: 'Custo',
+        meta: { align: 'right' },
+        cell: ({ row }) => formatarReais(row.original.custo_total_centavos)
+      },
+      {
+        accessorKey: 'status',
+        header: 'Situação',
+        enableSorting: false,
+        cell: ({ row }) => <Situacao codigo={row.original.status} />
+      },
+      {
+        id: 'espelho',
+        header: 'Espelho',
+        enableSorting: false,
+        meta: { align: 'right' },
+        cell: ({ row }) => (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEspelhoDe(row.original);
+            }}
+            className="min-h-[38px] px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-meta font-semibold text-ink-primary whitespace-nowrap"
+          >
+            Ver espelho
+          </button>
+        )
+      }
+    ],
+    []
   );
 
   return (
@@ -43,34 +112,36 @@ export function PedidosPage() {
       </div>
       <Cartao>
         <EstadoCarregamento aoTentarNovamente={recarregar} carregando={carregando} erro={erro} vazio={lista.length === 0} mensagemVazio="Nenhum pedido nesta situação.">
-          <Tabela
-            linhas={lista}
-            chave={(p) => p.id}
-            onLinha={(p) => acoes.conferirCaixa(p.id)}
-            colunas={[
-              { titulo: 'Marca', render: (p) => `${p.marca_nome}${p.numero_pedido ? ` · nº ${p.numero_pedido}` : ''}` },
-              { titulo: 'Data do pedido', render: (p) => formatarData(p.data_pedido) },
-              { titulo: 'Para clientes', alinhar: 'direita', render: (p) => p.quantidade_itens_clientes, soComputador: true },
-              { titulo: 'Pronta-entrega', alinhar: 'direita', render: (p) => p.quantidade_itens_pronta_entrega, soComputador: true },
-              { titulo: 'Itens', alinhar: 'direita', render: (p) => p.quantidade_total_itens },
-              { titulo: 'Custo', alinhar: 'direita', render: (p) => formatarReais(p.custo_total_centavos), soComputador: true },
-              { titulo: 'Situação', render: (p) => <Situacao codigo={p.status} /> },
-              {
-                titulo: 'Espelho',
-                render: (p) => (
+          <DataTable
+            data={lista}
+            columns={colunas}
+            getRowId={(p) => p.id}
+            initialSorting={[{ id: 'data_pedido', desc: true }]}
+            onRowClick={(p) => acoes.conferirCaixa(p.id)}
+            renderMobileCard={(p) => (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-ink-primary">
+                    {p.marca_nome}
+                    {p.numero_pedido ? ` · nº ${p.numero_pedido}` : ''}
+                  </span>
+                  <Situacao codigo={p.status} />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-meta text-ink-secondary">
+                  <span>{formatarData(p.data_pedido)} · {p.quantidade_total_itens} itens</span>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       setEspelhoDe(p);
                     }}
-                    className="min-h-[44px] px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-label-strong text-ink-primary whitespace-nowrap"
+                    className="px-2.5 min-h-[36px] rounded-md border border-border-strong text-ink-primary font-semibold"
                   >
                     Ver espelho
                   </button>
-                )
-              }
-            ]}
+                </div>
+              </div>
+            )}
           />
         </EstadoCarregamento>
       </Cartao>

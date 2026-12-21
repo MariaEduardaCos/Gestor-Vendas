@@ -5,9 +5,11 @@ import { AppShell } from './layout/AppShell';
 import { LeitorRemotoMobileView } from './components/LeitorRemotoMobileView';
 import { HojePage } from './pages/HojePage';
 import { ClientesPage } from './pages/ClientesPage';
+import { ClienteFichaPage } from './pages/cliente/ClienteFichaPage';
 import { EncomendasPage } from './pages/EncomendasPage';
 import { ContasPage } from './pages/ContasPage';
 import { PedidosPage } from './pages/PedidosPage';
+import { ConferenciaCaixaPage } from './pages/pedidos/ConferenciaCaixaPage';
 import { EstoquePage } from './pages/EstoquePage';
 import { VendasPage } from './pages/VendasPage';
 import { FinanceiroPage } from './pages/FinanceiroPage';
@@ -44,26 +46,29 @@ function PortaoSessao() {
   if (estado === 'anonima') return <EntrarPage />;
 
   return (
+    <BrowserRouter>
       <AcoesProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<AppShell />}>
-              <Route index element={<HojePage />} />
-              <Route path="clientes" element={<ClientesPage />} />
-              <Route path="encomendas" element={<EncomendasPage />} />
-              <Route path="contas" element={<ContasPage />} />
-              <Route path="pedidos" element={<PedidosPage />} />
-              <Route path="estoque" element={<EstoquePage />} />
-              <Route path="marcas" element={<MarcasPage />} />
-              <Route path="vendas" element={<VendasPage />} />
-              <Route path="financeiro" element={<FinanceiroPage />} />
-              <Route path="leitor" element={<LeitorPage />} />
-              <Route path="configuracoes" element={<ConfiguracoesPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route index element={<HojePage />} />
+            <Route path="clientes" element={<ClientesPage />} />
+            <Route path="clientes/:id" element={<ClienteFichaPage />} />
+            <Route path="encomendas" element={<EncomendasPage />} />
+            <Route path="contas" element={<ContasPage />} />
+            <Route path="pedidos" element={<PedidosPage />} />
+            <Route path="pedidos/conferencia" element={<ConferenciaCaixaPage />} />
+            <Route path="pedidos/:id/conferencia" element={<ConferenciaCaixaPage />} />
+            <Route path="estoque" element={<EstoquePage />} />
+            <Route path="marcas" element={<MarcasPage />} />
+            <Route path="vendas" element={<VendasPage />} />
+            <Route path="financeiro" element={<FinanceiroPage />} />
+            <Route path="leitor" element={<LeitorPage />} />
+            <Route path="configuracoes" element={<ConfiguracoesPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
       </AcoesProvider>
+    </BrowserRouter>
   );
 }
 
