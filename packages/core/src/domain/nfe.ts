@@ -362,3 +362,216 @@ export function sugerirMarcaPorEmitente(
   }
   return null;
 }
+
+function paraCentavosBr(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const limpo = raw.trim().replace(/\./g, '').replace(',', '.');
+  const n = Number(limpo);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+}
+
+function dataBrParaIso(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const m = raw.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!m) return null;
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+/**
+ * Faz o parse do texto extraído de um DANFE em PDF (gerado pelos portais das marcas).
+ * Usa a estrutura oficial da Receita Federal: chave de 44 dígitos, número/série,
+ * totais (produtos, frete, desconto, nota), tabela de itens (código, descrição,
+ * NCM 8 dígitos, CFOP 4 dígitos, unidade, quantidade, valor unitário e total) e duplicatas.
+ */
+export function parsearTextoDanfePdf(texto: string): NotaFiscalParseada {
+  if (!texto || typeof texto !== 'string' || texto.trim().length < 40) {
+    throw new DomainError(
+      createProblemDetails(
+        400,
+        'NFE_PDF_SEM_TEXTO',
+        'PDF sem texto legível',
+        'Este PDF parece ser uma foto/imagem sem texto selecionável. Use o PDF original baixado do site da marca ou o arquivo XML.'
+      )
+    );
+  }
+
+  // 1. Chave de acesso (44 dígitos, geralmente em grupos de 4 separados por espaço)
+  const chaveMatch = texto.match(/(?:\d{4}[\s.-]?){10}\d{4}/);
+  const chaveAcesso = chaveMatch ? chaveMatch[0].replace(/\D/g, '') : '';
+  if (chaveAcesso.length !== 44) {
+    throw new DomainError(
+      createProblemDetails(
+        400,
+        'NFE_CHAVE_NAO_ENCONTRADA',
+        'Chave da NF-e não encontrada no PDF',
+        'Não encontramos a chave de acesso de 44 dígitos neste PDF. Verifique se o arquivo é realmente o DANFE (nota fiscal) da marca.'
+      )
+    );
+  }
+
+  const linhas = texto
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  // 2. Número e série (da nota ou extraídos diretamente da chave de 44 dígitos: posições 22..25 série, 25..34 número)
+  const serieDaChave = String(Number(chaveAcesso.slice(22, 25)) || 1);
+  const numeroDaChave = String(Number(chaveAcesso.slice(25, 34)) || '');
+  const numMatch = texto.match(/N[º°o.]?\s*[:.]?\s*0*(\d{1,9})/i);
+  const numero = numMatch ? numMatch[1] : numeroDaChave;
+  const serieMatch = texto.match(/S[ÉE]RIE\s*[:.]?\s*0*(\d{1,3})/i);
+  const serie = serieMatch ? serieMatch[1] : serieDaChave;
+
+  // 3. Data de emissão
+  const emiMatch = texto.match(/DATA\s+DA\s+EMISS[ÃA]O[^\d]{0,20}(\d{2}\/\d{2}\/\d{4})/i) ?? texto.match(/(\d{2}\/\d{2}\/\d{4})/);
+  const dataEmissao = dataBrParaIso(emiMatch?.[1]) ?? new Date().toISOString().slice(0, 10);
+
+  // 4. Emitente (procura razão social típica com S/A, S.A., LTDA ou primeira linha substantiva do DANFE)
+  const linhaEmitente =
+    linhas.find((l) => /\b(S\/A|S\.A\.|LTDA|COSMETIC|COSM[ÉE]TIC|PERFUM|BELEZA|NATURA|BOTICARIO|BOTIC[ÁA]RIO|EUDORA|AVON|JEQUITI|MARY KAY|HINODE)\b/i.test(l) && !/DESTINAT[ÁA]RIO|DANFE|CHAVE DE ACESSO/i.test(l)) ??
+    linhas[0] ??
+    'Emitente da NF-e';
+  const emitenteNome = linhaEmitente.slice(0, 120);
+  const cnpjMatch = texto.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
+  const emitenteCnpj = cnpjMatch ? cnpjMatch[0].replace(/\D/g, '') : null;
+
+  // 5. Totais do DANFE
+  const buscarValorApos = (padrao: RegExp): number => {
+    const m = texto.match(padrao);
+    return m ? paraCentavosBr(m[1]) : 0;
+  };
+  const totalProdutosCentavos = buscarValorApos(/VALOR\s+TOTAL\s+DOS\s+PRODUTOS[^\d]{0,30}(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+  const freteCentavos = buscarValorApos(/VALOR\s+DO\s+FRETE[^\d]{0,30}(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+  const descontoNotaCentavos = buscarValorApos(/VALOR\s+DO\s+DESCONTO[^\d]{0,30}(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+  const outrasDespesasCentavos = buscarValorApos(/OUTRAS\s+DESPESAS[^\d]{0,30}(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+  const valorTotalNotaCentavos = buscarValorApos(/VALOR\s+TOTAL\s+DA\s+NOTA[^\d]{0,30}(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+
+  // 6. Itens da tabela de produtos do DANFE:
+  // Padrão padrão: <cProd> <descricao> <NCM 8 digitos> <CST 3-4 digitos> <CFOP 4 digitos> <UN> <QTD> <V.UNIT> <V.TOTAL>
+  const regexLinhaProduto =
+    /^([A-Za-z0-9._-]{2,20})\s+(.+?)\s+(\d{8})\s+(\d{3,4})\s+(\d{4})\s+([A-Za-z]{1,6})\s+(\d+(?:[.,]\d+)?)\s+(\d{1,3}(?:\.\d{3})*,\d{2,4})\s+(\d{1,3}(?:\.\d{3})*,\d{2})/;
+
+  const itensBrutos: Array<{
+    numeroItem: number;
+    codigoProduto: string;
+    ean: string | null;
+    descricao: string;
+    quantidade: number;
+    valorUnitario: number;
+    valorTotalItem: number;
+  }> = [];
+
+  for (const linha of linhas) {
+    const m = linha.match(regexLinhaProduto);
+    if (!m) continue;
+    const [, cProd, descRaw, , , , , qtdRaw, vUnitRaw, vTotalRaw] = m;
+    const quantidade = Math.max(1, Math.round(Number(qtdRaw.replace(',', '.')) || 1));
+    const valorUnitario = paraCentavosBr(vUnitRaw.replace(/,(\d{2})\d+$/, ',$1'));
+    const valorTotalItem = paraCentavosBr(vTotalRaw) || valorUnitario * quantidade;
+
+    // Se houver EAN (13 dígitos) na descrição ou código
+    const eanNaDesc = descRaw.match(/\b(\d{13})\b/);
+    const ean = limparEan(eanNaDesc?.[1] ?? (cProd.length === 13 ? cProd : null));
+
+    itensBrutos.push({
+      numeroItem: itensBrutos.length + 1,
+      codigoProduto: cProd.trim(),
+      ean,
+      descricao: descRaw.trim(),
+      quantidade,
+      valorUnitario: valorUnitario > 0 ? valorUnitario : Math.round(valorTotalItem / quantidade),
+      valorTotalItem
+    });
+  }
+
+  if (itensBrutos.length === 0) {
+    throw new DomainError(
+      createProblemDetails(
+        400,
+        'NFE_PDF_SEM_ITENS',
+        'Não conseguimos ler a tabela de produtos deste PDF',
+        'Encontramos a chave da nota, mas o layout da tabela de produtos deste PDF não segue o padrão DANFE esperado. Se puder, envie o arquivo XML da nota.'
+      )
+    );
+  }
+
+  // Rateio proporcional de frete + outras despesas e desconto da nota
+  const somaProdutos = itensBrutos.reduce((s, i) => s + i.valorTotalItem, 0) || totalProdutosCentavos || 1;
+  const acrescimoTotalNota = freteCentavos + outrasDespesasCentavos;
+  let acrescimoRestante = acrescimoTotalNota;
+  let descontoRestante = descontoNotaCentavos;
+
+  const itens: ItemNfe[] = itensBrutos.map((it, idx) => {
+    let freteRateado = 0;
+    let descRateado = 0;
+    if (acrescimoTotalNota > 0) {
+      if (idx === itensBrutos.length - 1) {
+        freteRateado = Math.max(0, acrescimoRestante);
+      } else {
+        freteRateado = Math.round((acrescimoTotalNota * it.valorTotalItem) / somaProdutos);
+        acrescimoRestante -= freteRateado;
+      }
+    }
+    if (descontoNotaCentavos > 0) {
+      if (idx === itensBrutos.length - 1) {
+        descRateado = Math.max(0, descontoRestante);
+      } else {
+        descRateado = Math.round((descontoNotaCentavos * it.valorTotalItem) / somaProdutos);
+        descontoRestante -= descRateado;
+      }
+    }
+    const custoTotalItem = Math.max(0, it.valorTotalItem - descRateado + freteRateado);
+    const custoRealUnitario = Math.round(custoTotalItem / it.quantidade);
+
+    return {
+      numero_item: it.numeroItem,
+      codigo_produto: it.codigoProduto,
+      ean: it.ean,
+      descricao: it.descricao,
+      quantidade: it.quantidade,
+      valor_unitario_centavos: it.valorUnitario,
+      valor_total_centavos: it.valorTotalItem,
+      desconto_centavos: descRateado,
+      frete_rateado_centavos: freteRateado,
+      custo_real_unitario_centavos: custoRealUnitario
+    };
+  });
+
+  // 7. Duplicatas na seção FATURA / DUPLICATA
+  const duplicatas: DuplicataNfe[] = [];
+  const idxFatura = texto.search(/FATURA|DUPLICATA/i);
+  if (idxFatura >= 0) {
+    const trecho = texto.slice(idxFatura, idxFatura + 800);
+    const reDup = /(\d{2}\/\d{2}\/\d{4})\s+(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})/g;
+    let m: RegExpExecArray | null;
+    while ((m = reDup.exec(trecho)) !== null) {
+      const venc = dataBrParaIso(m[1]);
+      const val = paraCentavosBr(m[2]);
+      if (venc && val > 0) {
+        duplicatas.push({
+          numero: String(duplicatas.length + 1).padStart(3, '0'),
+          vencimento: venc,
+          valor_centavos: val
+        });
+      }
+    }
+  }
+
+  return {
+    chave_acesso: chaveAcesso,
+    numero,
+    serie,
+    data_emissao: dataEmissao,
+    emitente_nome: emitenteNome,
+    emitente_fantasia: null,
+    emitente_cnpj: emitenteCnpj,
+    total_produtos_centavos: totalProdutosCentavos || somaProdutos,
+    frete_centavos: freteCentavos,
+    desconto_centavos: descontoNotaCentavos,
+    outras_despesas_centavos: outrasDespesasCentavos,
+    valor_total_nota_centavos:
+      valorTotalNotaCentavos || Math.max(0, somaProdutos - descontoNotaCentavos + acrescimoTotalNota),
+    itens,
+    duplicatas
+  };
+}

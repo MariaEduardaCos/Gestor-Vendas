@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  parsearTextoDanfePdf,
   parsearXmlNfe,
   sugerirCasamentoItemNfe,
   sugerirMarcaPorEmitente
@@ -122,5 +123,34 @@ describe('Parser de NF-e (Issue #21)', () => {
     ];
     expect(sugerirMarcaPorEmitente('NATURA COSMETICOS S/A', 'NATURA', marcas)).toBe('m2');
     expect(sugerirMarcaPorEmitente('BOTICARIO PRODUTOS DE BELEZA LTDA', null, marcas)).toBe('m1');
+  });
+
+  it('extrai chave, itens, frete rateado e duplicatas de texto de DANFE em PDF', () => {
+    const textoPdf = [
+      'DANFE - DOCUMENTO AUXILIAR DA NOTA FISCAL ELETRONICA',
+      'NATURA COSMETICOS S/A - CNPJ 71.673.990/0001-77',
+      'N° 48210 SERIE 1 DATA DA EMISSAO 20/12/2026',
+      'CHAVE DE ACESSO: 3526 1200 1112 2200 0199 5500 1000 0482 1011 2345 6789',
+      'FATURA / DUPLICATA: 001 15/01/2027 210,00',
+      'VALOR TOTAL DOS PRODUTOS 200,00 VALOR DO FRETE 20,00 VALOR DO DESCONTO 10,00 VALOR TOTAL DA NOTA 210,00',
+      'DADOS DOS PRODUTOS / SERVICOS',
+      '55958 HIDRATANTE TODODIA ALGODAO 400ML 33049910 000 5102 UN 2 35,00 70,00',
+      '77147 KAIAK FEMININO COLONIA 100ML 33030020 000 5102 UN 1 130,00 130,00'
+    ].join('\n');
+
+    const nota = parsearTextoDanfePdf(textoPdf);
+    expect(nota.chave_acesso).toBe('35261200111222000199550010000482101123456789');
+    expect(nota.numero).toBe('48210');
+    expect(nota.data_emissao).toBe('2026-12-20');
+    expect(nota.frete_centavos).toBe(2000);
+    expect(nota.itens).toHaveLength(2);
+    expect(nota.itens[0].codigo_produto).toBe('55958');
+    expect(nota.itens[0].quantidade).toBe(2);
+    expect(nota.itens[0].frete_rateado_centavos).toBe(700);
+    expect(nota.duplicatas).toEqual([{ numero: '001', vencimento: '2027-01-15', valor_centavos: 21000 }]);
+  });
+
+  it('rejeita PDF escaneado sem texto selecionável', () => {
+    expect(() => parsearTextoDanfePdf('   ')).toThrow();
   });
 });

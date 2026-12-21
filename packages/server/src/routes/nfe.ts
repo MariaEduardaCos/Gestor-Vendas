@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import {
   createProblemDetails,
   gerarUuidV7,
+  parsearTextoDanfePdf,
   parsearXmlNfe,
   sugerirCasamentoItemNfe,
   sugerirMarcaPorEmitente
@@ -10,6 +11,7 @@ import { recalcularStatusEncomendas } from '../services/encomenda-status.js';
 
 interface PreviaNfeBody {
   xml?: string;
+  texto_pdf?: string;
 }
 
 interface ItemConfirmacaoNfe {
@@ -54,23 +56,33 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
     const session = request.session!;
     const db = request.tenantPrisma!;
     const xml = request.body?.xml;
+    const textoPdf = request.body?.texto_pdf;
 
-    if (!xml || typeof xml !== 'string') {
+    if ((!xml || typeof xml !== 'string') && (!textoPdf || typeof textoPdf !== 'string')) {
       return reply
         .status(400)
         .type('application/problem+json')
-        .send(createProblemDetails(400, 'XML_OBRIGATORIO', 'XML não enviado', 'Selecione o arquivo XML da NF-e.'));
+        .send(
+          createProblemDetails(
+            400,
+            'ARQUIVO_OBRIGATORIO',
+            'Nota fiscal não enviada',
+            'Selecione o arquivo PDF (DANFE) ou XML da NF-e.'
+          )
+        );
     }
 
-    if (Buffer.byteLength(xml, 'utf8') > MAX_XML_BYTES) {
+    const bruto = xml ?? textoPdf ?? '';
+    if (Buffer.byteLength(bruto, 'utf8') > MAX_XML_BYTES) {
       return reply
         .status(413)
         .type('application/problem+json')
-        .send(createProblemDetails(413, 'XML_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo XML excede o limite de 2 MB.'));
+        .send(createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.'));
     }
 
-    // Parse puro em memória (o XML bruto é descartado ao final desta requisição)
-    const nota = parsearXmlNfe(xml);
+    // Parse puro em memória (nem XML nem texto do PDF são persistidos no servidor)
+    const origem: 'XML' | 'PDF' = xml ? 'XML' : 'PDF';
+    const nota = xml ? parsearXmlNfe(xml) : parsearTextoDanfePdf(textoPdf!);
 
     // Verifica idempotência pela chave de acesso na operação atual
     const chaveIdemp = `nfe:${nota.chave_acesso}`;
@@ -134,6 +146,7 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     return reply.send({
+      origem,
       ja_importada: Boolean(jaImportado),
       compra_existente_id: compraExistenteId,
       nota: {

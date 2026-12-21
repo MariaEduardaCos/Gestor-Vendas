@@ -14,6 +14,7 @@ import {
 import { useSessao } from '../../app/SessaoContext';
 import { useAcoes } from '../../app/AcoesContext';
 import { apiFetch, formatarData, formatarReais } from '../../lib/api';
+import { extrairLinhasDoPdf } from '../../lib/pdf-texto';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
@@ -54,6 +55,7 @@ interface ProdutoOpcao {
 }
 
 interface PreviaResposta {
+  origem?: 'XML' | 'PDF';
   ja_importada: boolean;
   compra_existente_id: string | null;
   nota: {
@@ -108,10 +110,12 @@ export function ImportarNfePage() {
     setErro(null);
     setLendo(true);
     try {
-      const xml = await arquivo.text();
+      const ehPdf = arquivo.name.toLowerCase().endsWith('.pdf') || arquivo.type === 'application/pdf';
+      const payload = ehPdf ? { texto_pdf: await extrairLinhasDoPdf(arquivo) } : { xml: await arquivo.text() };
+
       const resp = await apiFetch<PreviaResposta>('/nfe/previa', token, {
         method: 'POST',
-        body: JSON.stringify({ xml })
+        body: JSON.stringify(payload)
       });
       setPrevia(resp);
       setMarcaId(resp.marca_sugerida_id || resp.marcas[0]?.id || '');
@@ -216,19 +220,19 @@ export function ImportarNfePage() {
             Pedidos às marcas
           </Link>
           <span>/</span>
-          <span className="text-ink-secondary font-medium">Importar NF-e (XML)</span>
+          <span className="text-ink-secondary font-medium">Importar NF-e (PDF ou XML)</span>
         </nav>
 
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-display font-bold text-ink-primary">Importar NF-e da marca</h1>
             <p className="text-body-md text-ink-secondary mt-0.5">
-              Lê o XML da nota para gravar custo real (com frete rateado), aprender códigos de barras e pré-preencher a conferência da caixa.
+              Lê o PDF (DANFE) ou XML da nota para gravar custo real (com frete rateado), aprender códigos e pré-preencher a conferência da caixa.
             </p>
           </div>
           {previa && (
             <Button variant="outline" onClick={() => { setPrevia(null); setErro(null); }}>
-              Escolher outro XML
+              Escolher outro arquivo
             </Button>
           )}
         </div>
@@ -262,34 +266,40 @@ export function ImportarNfePage() {
             </div>
             <div className="max-w-md space-y-1">
               <h2 className="text-title-md font-bold text-ink-primary">
-                Arraste o arquivo XML da NF-e aqui
+                Arraste o PDF (DANFE) ou XML da NF-e aqui
               </h2>
               <p className="text-body-md text-ink-secondary">
-                É o arquivo <code>.xml</code> que a Natura, Eudora, O Boticário ou outra marca envia por e-mail ou libera no portal da consultora.
+                Aceita o <code>.pdf</code> (DANFE) ou o <code>.xml</code> que a Natura, Eudora, O Boticário ou outra marca libera no portal da consultora ou envia por e-mail.
               </p>
             </div>
 
             <input
               ref={inputRef}
               type="file"
-              accept=".xml,application/xml,text/xml"
+              accept=".pdf,.xml,application/pdf,application/xml,text/xml"
               onChange={aoSelecionar}
               className="hidden"
             />
 
             <Button size="lg" disabled={lendo} onClick={() => inputRef.current?.click()}>
               <Upload className="h-5 w-5" />
-              {lendo ? 'Lendo nota fiscal...' : 'Selecionar arquivo XML'}
+              {lendo ? 'Lendo nota fiscal...' : 'Selecionar PDF ou XML'}
             </Button>
 
             <p className="text-meta text-ink-muted max-w-lg">
-              Privacidade: o XML é lido apenas para extrair os produtos, custos reais e vencimentos. O arquivo fiscal bruto não é armazenado no servidor.
+              Privacidade: o texto do PDF é lido direto no seu navegador e nem o PDF nem o XML são guardados no servidor — salvamos apenas os produtos, custos reais e vencimentos.
             </p>
           </div>
         </Card>
       ) : (
         /* ETAPA 2: REVISÃO E CASAMENTO DE ITENS */
         <div className="flex flex-col gap-5">
+          {previa.origem === 'PDF' && !previa.ja_importada && (
+            <div className="p-3.5 rounded-md bg-status-waiting-bg border border-status-waiting/30 text-meta text-status-waiting">
+              <strong>Nota lida do PDF (DANFE):</strong> confira quantidades e valores abaixo antes de confirmar. Quando o portal também oferecer o arquivo XML, ele traz ainda mais detalhes (como o código de barras EAN).
+            </div>
+          )}
+
           {previa.ja_importada && (
             <div className="p-4 rounded-lg bg-status-reserved-bg border border-status-reserved/50 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-status-reserved">

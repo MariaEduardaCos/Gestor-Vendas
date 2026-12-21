@@ -81,7 +81,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         },
         {
           id: 'importar-nfe',
-          rotulo: 'Importar NF-e da marca (XML)',
+          rotulo: 'Importar NF-e da marca (PDF ou XML)',
           icone: FileCode2,
           executar: () => navigate('/pedidos/importar-nfe')
         },
