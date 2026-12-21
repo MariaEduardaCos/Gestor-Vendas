@@ -28,6 +28,8 @@ import { exportacaoRoutes } from './routes/exportacao.js';
 import { boletosRoutes } from './routes/boletos.js';
 import { validadesRoutes } from './routes/validades.js';
 import { financeiroRoutes } from './routes/financeiro.js';
+import { recibosRoutes } from './routes/recibos.js';
+import { modelosMensagemRoutes } from './routes/modelos-mensagem.js';
 import type { Buscador } from './services/consulta-online.js';
 
 export interface BuildAppOptions {
@@ -94,6 +96,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(boletosRoutes);
   app.register(validadesRoutes);
   app.register(financeiroRoutes);
+  app.register(recibosRoutes);
+  app.register(modelosMensagemRoutes);
 
   // Global Error Handler conforme RFC 7807
   app.setErrorHandler((error: FastifyError | Error, request, reply) => {

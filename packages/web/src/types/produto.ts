@@ -9,6 +9,14 @@ export interface MarcaDTO {
 
 export type ProvenienciaCusto = 'INFORMADO_MANUAL' | 'ESTIMADO_PERCENTUAL' | 'DESCONHECIDO';
 
+export interface CodigoProdutoDTO {
+  id: string;
+  tipo: 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO';
+  valor: string;
+  fonte: string;
+  criado_em?: string;
+}
+
 export interface ProdutoDTO {
   id: string;
   operacao_id: string;
@@ -19,6 +27,8 @@ export interface ProdutoDTO {
   codigo_barras: string | null;
   /** Código impresso na revista do ciclo (3 a 7 números). */
   codigo_revista?: string | null;
+  /** Todos os códigos conhecidos (aprendidos na bipagem/conferência inclusive). */
+  codigos?: CodigoProdutoDTO[];
   /** Endereço da foto (catálogo ou pesquisa online). */
   imagem_url?: string | null;
   /** Ciclo do catálogo em que o produto apareceu por último. */

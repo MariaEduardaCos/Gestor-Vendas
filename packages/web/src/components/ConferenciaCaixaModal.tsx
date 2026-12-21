@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { classificarCodigo, produtoTemCodigo } from '@consultorasync/core';
 import { VisorLeituraHibrido } from './VisorLeituraHibrido';
 import { PainelPareamentoDesktop } from './PainelPareamentoDesktop';
 
@@ -17,6 +18,9 @@ export interface ItemConferenciaDTO {
   produto_nome: string;
   variante: string | null;
   codigo_barras: string | null;
+  codigo_revista?: string | null;
+  /** Todos os códigos conhecidos do produto (aprendidos inclusive). */
+  codigos?: Array<{ id: string; tipo: 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO'; valor: string; fonte: string }>;
   destinacao: 'CLIENTE' | 'PRONTA_ENTREGA';
   cliente_id: string | null;
   cliente_nome: string | null;
@@ -72,6 +76,10 @@ export function ConferenciaCaixaModal({
 
   // Modal S9: Declarar Falta da Fábrica com Ajuste Contábil (FR-024, Story 3.3)
   const [modalFaltaItem, setModalFaltaItem] = useState<ItemConferenciaDTO | null>(null);
+  // Código bipado que não casou com nenhum pendente: tocar no pendente certo
+  // confere a unidade e aprende o código (#17/#18).
+  const [codigoNaoCasado, setCodigoNaoCasado] = useState<string | null>(null);
+  const [ultimoVinculo, setUltimoVinculo] = useState<{ produtoId: string; codigoId: string; nome: string; codigo: string } | null>(null);
   const [motivoFalta, setMotivoFalta] = useState('Produto esgotado no ciclo da marca');
 
   // Fechar com tecla ESC
@@ -153,27 +161,79 @@ export function ConferenciaCaixaModal({
     }
   };
 
-  // Processa código de barras lido pelo leitor ou digitado (FR-020, FR-022)
+  // Processa código de barras lido pelo leitor ou digitado (FR-020, FR-022).
+  // Casa por qualquer código conhecido do produto: EAN (formas equivalentes),
+  // código da revista, SKU/interno e código aprendido em bipagem anterior.
   const handleCodigoLido = (codigo: string) => {
     if (!dadosConferencia) return;
 
-    const codigoNormalizado = codigo.trim().toUpperCase();
-
-    // Localizar item correspondente que possua pendência
+    const c = classificarCodigo(codigo);
     const itemEncontrado = dadosConferencia.itens.find((it) => {
       if (it.quantidade_pendente <= 0) return false;
-      const matchCodigo = it.codigo_barras && it.codigo_barras.toUpperCase() === codigoNormalizado;
-      const matchNome = it.produto_nome.toUpperCase().includes(codigoNormalizado);
-      return matchCodigo || matchNome;
+      if (produtoTemCodigo(it, codigo)) return true;
+      return c.tipo === 'TEXTO' && it.produto_nome.toUpperCase().includes(c.valor.trim().toUpperCase());
     });
 
     if (!itemEncontrado) {
+      const pendentes = dadosConferencia.itens.filter((it) => it.quantidade_pendente > 0);
+      if (c.tipo === 'BARRAS' && pendentes.length > 0) {
+        // Momento de ouro do vínculo aprendido: ela está com a embalagem na mão
+        // e a caixa aberta. Tocar no pendente certo confere e aprende o EAN.
+        setCodigoNaoCasado(c.valor);
+        setErro(null);
+        return;
+      }
       setErro(`Produto com código ou nome "${codigo}" não possui unidades pendentes nesta caixa.`);
       setTimeout(() => setErro(null), 4000);
       return;
     }
 
+    setCodigoNaoCasado(null);
     iniciarConferenciaDeItem(itemEncontrado);
+  };
+
+  // Vincula o código que não casou ao item pendente escolhido e confere 1 unidade.
+  const vincularEConferir = async (item: ItemConferenciaDTO) => {
+    if (!codigoNaoCasado) return;
+    setSalvando(true);
+    setErro(null);
+    try {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (sessionToken) headers['authorization'] = `Bearer ${sessionToken}`;
+      const res = await fetch(`${apiBaseUrl}/produtos/${item.produto_id}/codigos`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ codigo: codigoNaoCasado, fonte: 'CONFERENCIA_CAIXA' })
+      });
+      const corpo = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(corpo?.detail || 'Não foi possível vincular o código a este produto.');
+      setUltimoVinculo({ produtoId: item.produto_id, codigoId: corpo.codigo.id, nome: item.produto_nome, codigo: codigoNaoCasado });
+      setCodigoNaoCasado(null);
+      setFeedbackSucesso(`Código ${codigoNaoCasado} aprendido para "${item.produto_nome}". Conferindo a unidade…`);
+      iniciarConferenciaDeItem(item);
+    } catch (e: any) {
+      setErro(e.message || 'Falha ao vincular o código.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const desfazerVinculo = async () => {
+    if (!ultimoVinculo) return;
+    try {
+      const headers: Record<string, string> = {};
+      if (sessionToken) headers['authorization'] = `Bearer ${sessionToken}`;
+      const res = await fetch(`${apiBaseUrl}/produtos/${ultimoVinculo.produtoId}/codigos/${ultimoVinculo.codigoId}`, { method: 'DELETE', headers });
+      if (!res.ok) {
+        const corpo = await res.json().catch(() => null);
+        throw new Error(corpo?.detail || 'Não foi possível desfazer o vínculo.');
+      }
+      setFeedbackSucesso(`Vínculo do código ${ultimoVinculo.codigo} com "${ultimoVinculo.nome}" desfeito.`);
+      setUltimoVinculo(null);
+      if (dadosConferencia) await carregarDadosConferencia(dadosConferencia.compra_id);
+    } catch (e: any) {
+      setErro(e.message || 'Falha ao desfazer o vínculo.');
+    }
   };
 
   // Inicia o fluxo de conferência de 1 unidade do item
@@ -425,7 +485,58 @@ export function ConferenciaCaixaModal({
         {feedbackSucesso && (
           <div className="mx-4 mt-3 p-3 bg-status-available-bg border border-status-available text-status-available rounded-lg text-body-md flex items-center justify-between animate-fade-in">
             <span>✨ {feedbackSucesso}</span>
-            <button type="button" onClick={() => setFeedbackSucesso(null)} className="ml-2 font-bold text-title-md">✕</button>
+            <span className="flex items-center gap-2 shrink-0">
+              {ultimoVinculo && (
+                <button type="button" onClick={desfazerVinculo} className="font-semibold underline min-h-[36px]">
+                  Desfazer vínculo
+                </button>
+              )}
+              <button type="button" onClick={() => setFeedbackSucesso(null)} className="ml-2 font-bold text-title-md">✕</button>
+            </span>
+          </div>
+        )}
+
+        {/* Código que não casou: tocar no pendente certo confere e aprende o EAN */}
+        {codigoNaoCasado && dadosConferencia && (
+          <div className="mx-4 mt-3 p-3 bg-surface-raised border-2 border-brand-primary rounded-lg flex flex-col gap-2 animate-fade-in" role="status">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-body-md text-ink-primary">
+                O código <strong className="font-mono">{codigoNaoCasado}</strong> não casa com nenhum item desta caixa.
+                <span className="block text-meta text-ink-secondary">
+                  É um destes produtos pendentes? Toque no certo: conferimos 1 unidade e o sistema aprende o código da embalagem.
+                </span>
+              </p>
+              <button type="button" onClick={() => setCodigoNaoCasado(null)} className="text-meta font-semibold text-ink-secondary min-h-[36px] px-2 shrink-0">
+                Não é nenhum
+              </button>
+            </div>
+            <ul className="flex flex-col gap-1" aria-label="Itens pendentes para vincular o código">
+              {dadosConferencia.itens
+                .filter((it) => it.quantidade_pendente > 0)
+                .map((it) => (
+                  <li key={it.item_compra_id}>
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={() => vincularEConferir(it)}
+                      className="w-full text-left min-h-[48px] px-3 py-2 rounded-md bg-surface-sunken border border-border-hairline hover:border-brand-primary flex items-center gap-2 disabled:opacity-60"
+                    >
+                      <span className="flex-1 min-w-0">
+                        <span className="block font-semibold truncate">
+                          {it.produto_nome}
+                          {it.variante ? ` — ${it.variante}` : ''}
+                        </span>
+                        <span className="block text-meta text-ink-muted truncate">
+                          {[it.codigo_revista && `revista ${it.codigo_revista}`, it.cliente_nome && `para ${it.cliente_nome}`, `${it.quantidade_pendente} pendente(s)`]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </span>
+                      <span className="text-meta font-semibold text-brand-primary">É este</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
           </div>
         )}
 

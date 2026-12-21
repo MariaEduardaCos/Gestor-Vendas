@@ -13,7 +13,7 @@
  * - Baixa de perda por validade não entra aqui: perda é separada e não
  *   vira ganho negativo escondido (encargos de boleto também não).
  */
-import type { OrigemCustoItem } from './encomenda.js';
+import { statusItemCancelado, type OrigemCustoItem } from './encomenda.js';
 
 export interface ItemGanho {
   quantidade: number;
@@ -55,7 +55,7 @@ export type GanhoConta =
 export function calcularGanhoConta(conta: Pick<ContaGanho, 'valor_total' | 'total_pago' | 'itens'>): GanhoConta {
   const vendido = Math.max(0, conta.valor_total);
   const recebido = Math.max(0, Math.min(conta.total_pago, vendido));
-  const ativos = conta.itens.filter((i) => i.status_entrega !== 'CANCELADO');
+  const ativos = conta.itens.filter((i) => !statusItemCancelado(i.status_entrega));
 
   let custoTotal = 0;
   let valorSemCusto = 0;

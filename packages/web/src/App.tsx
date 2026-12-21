@@ -13,6 +13,7 @@ import { VendasPage } from './pages/VendasPage';
 import { FinanceiroPage } from './pages/FinanceiroPage';
 import { LeitorPage } from './pages/LeitorPage';
 import { ConfiguracoesPage } from './pages/ConfiguracoesPage';
+import { ModelosMensagemPage } from './pages/ModelosMensagemPage';
 import { MarcasPage } from './pages/marcas/MarcasPage';
 import { EntrarPage } from './pages/EntrarPage';
 
@@ -59,6 +60,7 @@ function PortaoSessao() {
               <Route path="financeiro" element={<FinanceiroPage />} />
               <Route path="leitor" element={<LeitorPage />} />
               <Route path="configuracoes" element={<ConfiguracoesPage />} />
+              <Route path="modelos-mensagem" element={<ModelosMensagemPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

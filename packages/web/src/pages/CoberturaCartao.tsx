@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { linkWhatsApp, mensagemCobranca, type ResumoCobranca } from '@consultorasync/core';
+import type { ResumoCobranca } from '@consultorasync/core';
+import { BotaoMensagem } from '../app/mensagens/BotaoMensagem';
+import { valoresCobrancaConta } from '../app/mensagens/modelos';
 import { useApiGet, formatarReais, formatarData } from '../lib/api';
 import { Botao, Cartao, Filtros } from '../layout/ui';
 
@@ -195,32 +197,22 @@ export function CoberturaCartao() {
                 você confirmar lá.
               </p>
               <ul className="divide-y divide-border-hairline">
-                {c.contas_vencidas.map((conta) => {
-                  const link = linkWhatsApp(
-                    conta.cliente_telefone,
-                    mensagemCobranca(conta.cliente_nome, conta.cobranca, formatarReais)
-                  );
-                  return (
-                    <li key={conta.conta_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                      <span>
-                        {conta.cliente_nome} · {formatarReais(conta.valor_vencido_centavos)}{' '}
-                        <span className="text-meta text-ink-muted">({conta.dias_atraso} dia(s) de atraso)</span>
-                      </span>
-                      {link ? (
-                        <a
-                          href={link}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="min-h-[44px] inline-flex items-center px-4 rounded-md text-label-strong border border-border-strong hover:bg-surface-sunken"
-                        >
-                          Cobrar no WhatsApp
-                        </a>
-                      ) : (
-                        <span className="text-meta text-ink-muted">sem telefone cadastrado</span>
-                      )}
-                    </li>
-                  );
-                })}
+                {c.contas_vencidas.map((conta) => (
+                  <li key={conta.conta_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <span>
+                      {conta.cliente_nome} · {formatarReais(conta.valor_vencido_centavos)}{' '}
+                      <span className="text-meta text-ink-muted">({conta.dias_atraso} dia(s) de atraso)</span>
+                      {!conta.cliente_telefone && <span className="text-meta text-ink-muted"> · sem telefone cadastrado</span>}
+                    </span>
+                    <BotaoMensagem
+                      cliente={{ nome: conta.cliente_nome, telefone: conta.cliente_telefone }}
+                      valores={valoresCobrancaConta(conta.cobranca)}
+                      categoriaSugerida="COBRANCA_VENCIDA"
+                      rotulo={conta.cliente_telefone ? 'Cobrar no WhatsApp' : 'Copiar mensagem'}
+                      variante="secundario"
+                    />
+                  </li>
+                ))}
               </ul>
             </div>
           )}

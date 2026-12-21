@@ -69,6 +69,9 @@ export function Indicador({ rotulo, valor, detalhe, tom = 'neutro', onClick }: {
 const SITUACOES: Record<string, { texto: string; tom: string }> = {
   // Itens e encomendas
   AGUARDANDO_FABRICA: { texto: 'Aguardando a marca', tom: 'aguardando' },
+  PEDIDO_FEITO: { texto: 'Pedido feito à marca', tom: 'aguardando' },
+  PARCIALMENTE_RECEBIDO: { texto: 'Chegou em parte', tom: 'reservado' },
+  RECEBIDO: { texto: 'Pronto p/ entregar', tom: 'reservado' },
   RESERVADO_PRESENTE: { texto: 'Separado p/ cliente', tom: 'reservado' },
   DISPONIVEL_RETIRADA: { texto: 'Pronto p/ entregar', tom: 'reservado' },
   PARCIALMENTE_ENTREGUE: { texto: 'Entregue em parte', tom: 'reservado' },

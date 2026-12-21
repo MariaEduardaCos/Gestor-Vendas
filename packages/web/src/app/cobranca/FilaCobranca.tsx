@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { linkWhatsApp, mensagemFilaCobranca, type ItemFilaCobranca } from '@consultorasync/core';
+import type { ItemFilaCobranca } from '@consultorasync/core';
+import { BotaoMensagem } from '../mensagens/BotaoMensagem';
+import { categoriaFilaCobranca, valoresFilaCobranca } from '../mensagens/modelos';
 import { apiFetch, formatarReais, useApiGet } from '../../lib/api';
 import { useSessao } from '../SessaoContext';
 import { useAcoes } from '../AcoesContext';
@@ -76,11 +78,6 @@ export function FilaCobranca({ onVerContas }: { onVerContas: () => void }) {
     }
   };
 
-  const cobrarNoWhatsApp = (item: ItemFila, link: string) => {
-    // Abre a janela no próprio clique (navegadores bloqueiam se vier depois de uma espera).
-    window.open(link, '_blank', 'noopener');
-    registrar(item, 'WHATSAPP');
-  };
 
   const desfazer = async (item: ItemFila) => {
     try {
@@ -121,7 +118,6 @@ export function FilaCobranca({ onVerContas }: { onVerContas: () => void }) {
       ) : (
         <ul className="divide-y divide-border-hairline">
           {pendentes.map((item) => {
-            const link = linkWhatsApp(item.cliente.telefone, mensagemFilaCobranca(item.cliente.nome, item, formatarReais));
             const ocupado = enviando === item.cliente_id;
             return (
               <li key={item.cliente_id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
@@ -134,20 +130,18 @@ export function FilaCobranca({ onVerContas }: { onVerContas: () => void }) {
                     {formatarReais(valorDoMotivo(item))} a cobrar · saldo {formatarReais(item.saldo_centavos)}
                     {item.conta_ids.length > 1 ? ` · ${item.conta_ids.length} compras` : ''}
                     {item.ultimo_contato ? ` · último aviso ${diasDesdeContato(item.ultimo_contato.em)}` : ''}
-                    {!link ? ' · sem telefone' : ''}
+                    {!item.cliente.telefone ? ' · sem telefone' : ''}
                   </span>
                 </button>
                 <div className="flex gap-2 shrink-0">
-                  {link && (
-                    <button
-                      type="button"
-                      disabled={ocupado}
-                      onClick={() => cobrarNoWhatsApp(item, link)}
-                      className="min-h-[40px] px-3 rounded-md bg-status-available text-ink-inverse font-semibold text-meta disabled:opacity-60"
-                    >
-                      Cobrar no WhatsApp
-                    </button>
-                  )}
+                  <BotaoMensagem
+                    cliente={item.cliente}
+                    valores={valoresFilaCobranca(item)}
+                    categoriaSugerida={categoriaFilaCobranca(item)}
+                    rotulo={item.cliente.telefone ? 'Cobrar no WhatsApp' : 'Copiar mensagem'}
+                    variante="primario"
+                    onAbrirWhatsApp={() => registrar(item, 'WHATSAPP')}
+                  />
                   <button
                     type="button"
                     disabled={ocupado}

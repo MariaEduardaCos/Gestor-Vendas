@@ -5,8 +5,11 @@ import {
   ItemCompraMarca,
   gerarUuidV7,
   createProblemDetails,
-  DomainError
+  DomainError,
+  quantidadeAindaPedivel,
+  quantidadeComprometidaCompra
 } from '@consultorasync/core';
+import { recalcularStatusEncomendas } from '../services/encomenda-status.js';
 
 interface ItemCompraInput {
   produto_id: string;
@@ -23,6 +26,8 @@ interface CriarCompraBody {
   numero_pedido?: string | null;
   observacoes?: string | null;
   itens: ItemCompraInput[];
+  /** Chave de idempotência: retry com a mesma chave devolve a compra já criada, sem duplicar o pedido. */
+  idempotency_key?: string;
 }
 
 interface ComprasQuery {
@@ -50,6 +55,75 @@ function espelhoComProdutos<T extends { produtoId: string }>(
       codigoBarras: p?.codigo_barras ?? null,
       imagemUrl: p?.imagem_url ?? null
     };
+  });
+}
+
+/**
+ * Quanto de cada item da conta já está comprometido em pedido aberto à marca
+ * (pedido − recebido − falta registrada, ignorando compras canceladas).
+ * É a base anti-duplicidade: pendência de verdade = aguardando − comprometido.
+ */
+async function comprometidoPorItemConta(db: any, itemContaIds: string[]): Promise<Map<string, number>> {
+  const mapa = new Map<string, number>();
+  if (itemContaIds.length === 0) return mapa;
+  const vinculos = await db.itemCompraMarca.findMany({
+    where: {
+      item_conta_id: { in: itemContaIds },
+      compra: { status: { not: 'CANCELADA' } }
+    }
+  });
+  for (const v of vinculos) {
+    if (!v.item_conta_id) continue;
+    const comprometido = quantidadeComprometidaCompra({
+      quantidade: v.quantidade,
+      quantidadeRecebida: v.quantidade_recebida,
+      quantidadeCanceladaFalta: v.quantidade_cancelada_falta || 0
+    });
+    mapa.set(v.item_conta_id, (mapa.get(v.item_conta_id) ?? 0) + comprometido);
+  }
+  return mapa;
+}
+
+/**
+ * Parcialidade de verdade (issue #16, P0): o ItemConta guarda uma quantidade
+ * homogênea num estado. Quando parte das unidades muda de estado (chegou 1
+ * de 3; faltaram 2 de 3), a linha é dividida: a linha original permanece
+ * como o restante aguardando a marca (mantendo os vínculos de compras
+ * abertas) e nasce uma linha nova, com o mesmo snapshot de preço/custo, na
+ * quantidade que mudou. Assim saldo cobrável, entrega e ganho — que leem
+ * linhas — enxergam só o que de fato chegou, sem cancelar o item inteiro.
+ */
+async function separarQuantidadeItemConta(
+  tx: any,
+  itemConta: any,
+  quantidadeSeparada: number,
+  novoStatus: string
+): Promise<void> {
+  if (quantidadeSeparada >= itemConta.quantidade) {
+    await tx.itemConta.update({
+      where: { id: itemConta.id },
+      data: { status_entrega: novoStatus }
+    });
+    return;
+  }
+  await tx.itemConta.update({
+    where: { id: itemConta.id },
+    data: { quantidade: itemConta.quantidade - quantidadeSeparada }
+  });
+  await tx.itemConta.create({
+    data: {
+      id: gerarUuidV7(),
+      operacao_id: itemConta.operacao_id,
+      conta_id: itemConta.conta_id,
+      encomenda_id: itemConta.encomenda_id,
+      produto_id: itemConta.produto_id,
+      quantidade: quantidadeSeparada,
+      preco_unitario_centavos: itemConta.preco_unitario_centavos,
+      custo_unitario_centavos: itemConta.custo_unitario_centavos,
+      origem_custo: itemConta.origem_custo,
+      status_entrega: novoStatus,
+      criado_em: itemConta.criado_em
+    }
   });
 }
 
@@ -85,24 +159,40 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
         orderBy: { criado_em: 'asc' }
       });
 
-      const pendenciasFormatadas = itensPendentes.map((item) => ({
-        item_conta_id: item.id,
-        encomenda_id: item.encomenda_id,
-        cliente_id: item.conta.cliente.id,
-        cliente_nome: item.conta.cliente.nome,
-        produto_id: item.produto_id,
-        produto_nome: item.produto.nome,
-        variante: item.produto.variante,
-        codigo_revista: item.produto.codigo_revista,
-        codigo_barras: item.produto.codigo_barras,
-        imagem_url: item.produto.imagem_url,
-        marca_id: item.produto.marca_id,
-        marca_nome: item.produto.marca?.nome || null,
-        quantidade: item.quantidade,
-        custo_unitario_centavos: item.custo_unitario_centavos,
-        origem_custo: item.origem_custo,
-        criado_em: item.criado_em.toISOString()
-      }));
+      // Pendência de verdade: item já incluído num pedido aberto à marca não
+      // volta aqui (era a duplicidade que o sistema promete evitar).
+      const comprometidos = await comprometidoPorItemConta(
+        request.tenantPrisma,
+        itensPendentes.map((i) => i.id)
+      );
+
+      const pendenciasFormatadas = itensPendentes
+        .map((item) => {
+          const jaPedido = comprometidos.get(item.id) ?? 0;
+          const quantidadePendente = quantidadeAindaPedivel(item.quantidade, jaPedido);
+          return {
+            item_conta_id: item.id,
+            encomenda_id: item.encomenda_id,
+            cliente_id: item.conta.cliente.id,
+            cliente_nome: item.conta.cliente.nome,
+            produto_id: item.produto_id,
+            produto_nome: item.produto.nome,
+            variante: item.produto.variante,
+            codigo_revista: item.produto.codigo_revista,
+            codigo_barras: item.produto.codigo_barras,
+            imagem_url: item.produto.imagem_url,
+            marca_id: item.produto.marca_id,
+            marca_nome: item.produto.marca?.nome || null,
+            // quantidade = o que ainda falta pedir (a tela pré-marca só isso)
+            quantidade: quantidadePendente,
+            quantidade_aguardando: item.quantidade,
+            quantidade_ja_pedida: Math.min(item.quantidade, jaPedido),
+            custo_unitario_centavos: item.custo_unitario_centavos,
+            origem_custo: item.origem_custo,
+            criado_em: item.criado_em.toISOString()
+          };
+        })
+        .filter((p) => p.quantidade > 0);
 
       return reply.send({
         pendencias: pendenciasFormatadas,
@@ -118,6 +208,30 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const { marca_id, numero_pedido, observacoes, itens } = request.body || {};
       const session = request.session!;
+
+      // Idempotência: retry (rede, clique duplo) com a mesma chave devolve a
+      // compra já criada em vez de duplicar o pedido à marca.
+      const idempotencyKeyBruta =
+        request.body?.idempotency_key ||
+        (request.headers['idempotency-key'] as string) ||
+        (request.headers['x-idempotency-key'] as string);
+      const chaveIdempotencia =
+        typeof idempotencyKeyBruta === 'string' && idempotencyKeyBruta.trim().length > 0
+          ? idempotencyKeyBruta.trim()
+          : null;
+      if (chaveIdempotencia) {
+        const registroExistente = await request.tenantPrisma.registroIdempotencia.findUnique({
+          where: {
+            operacao_id_chave: { operacao_id: session.operacaoId, chave: chaveIdempotencia }
+          }
+        });
+        if (registroExistente) {
+          return reply
+            .status(registroExistente.status_code)
+            .type('application/json')
+            .send(JSON.parse(registroExistente.resposta_json));
+        }
+      }
 
       if (!marca_id || typeof marca_id !== 'string' || marca_id.trim().length === 0) {
         return reply.status(400).type('application/problem+json').send(
@@ -166,8 +280,11 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
         origem_custo: 'TABELA_ORIGINAL' | 'ESTIMADO_PERCENTUAL' | 'DESCONHECIDO';
       }> = [];
 
+      // Soma por item da conta dentro deste mesmo pedido (linhas repetidas não furam a pendência)
+      const quantidadePorItemContaNestePedido = new Map<string, number>();
+
       for (const itemInput of itens) {
-        if (!itemInput || typeof itemInput !== 'object' || !itemInput.produto_id) {
+        if (!itemInput || typeof itemInput !== 'object' || typeof itemInput.produto_id !== 'string' || !itemInput.produto_id.trim()) {
           return reply.status(400).type('application/problem+json').send(
             createProblemDetails(400, 'BAD_REQUEST', 'Produto Obrigatório', 'Cada item deve possuir um produto_id válido.')
           );
@@ -257,6 +374,157 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           clienteNome = cliente.nome;
         }
 
+        // Vínculo validado na API (issue #16, P0): encomenda_id/item_conta_id
+        // não são aceitos como string solta — existência nesta operação,
+        // mesma cliente, mesmo produto, estado aguardando a marca e
+        // quantidade que não excede a pendência de verdade (descontado o que
+        // já está em pedido aberto). É isso que impede fechar o mesmo item
+        // duas vezes.
+        const textoOuNull = (v: unknown) => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : null);
+        const encomendaIdInput = textoOuNull(itemInput.encomenda_id);
+        const itemContaIdInput = textoOuNull(itemInput.item_conta_id);
+        let encomendaIdFinal: string | null = null;
+        let itemContaIdFinal: string | null = null;
+        let itemContaVinculado: any = null;
+
+        if (itemInput.destinacao === 'PRONTA_ENTREGA') {
+          if (encomendaIdInput || itemContaIdInput || textoOuNull(itemInput.cliente_id)) {
+            return reply.status(400).type('application/problem+json').send(
+              createProblemDetails(
+                400,
+                'DESTINACAO_INVALIDA',
+                'Destinação Inválida',
+                `O item do produto "${produto.nome}" é de pronta-entrega e não pode ter cliente, encomenda ou item de conta vinculados.`
+              )
+            );
+          }
+        } else {
+          if (encomendaIdInput && !itemContaIdInput) {
+            return reply.status(400).type('application/problem+json').send(
+              createProblemDetails(
+                400,
+                'VINCULO_INCOMPLETO',
+                'Vínculo Incompleto',
+                'Informe também o item_conta_id da encomenda, para a quantidade pedida ser conferida com a pendência.'
+              )
+            );
+          }
+
+          if (itemContaIdInput) {
+            itemContaVinculado = await request.tenantPrisma.itemConta.findUnique({
+              where: { id: itemContaIdInput },
+              include: { conta: true }
+            });
+            if (!itemContaVinculado) {
+              return reply.status(404).type('application/problem+json').send(
+                createProblemDetails(
+                  404,
+                  'ITEM_CONTA_NAO_ENCONTRADO',
+                  'Item da Encomenda Não Encontrado',
+                  'O item de conta vinculado não foi encontrado nesta operação.'
+                )
+              );
+            }
+            if (itemContaVinculado.produto_id !== produto.id) {
+              return reply.status(400).type('application/problem+json').send(
+                createProblemDetails(
+                  400,
+                  'VINCULO_INCOMPATIVEL',
+                  'Vínculo Incompatível',
+                  `O item vinculado é de outro produto, não de "${produto.nome}".`
+                )
+              );
+            }
+            if (itemContaVinculado.conta.cliente_id !== clienteId) {
+              return reply.status(400).type('application/problem+json').send(
+                createProblemDetails(
+                  400,
+                  'VINCULO_INCOMPATIVEL',
+                  'Vínculo Incompatível',
+                  'O item vinculado pertence a outra cliente.'
+                )
+              );
+            }
+            if (encomendaIdInput && itemContaVinculado.encomenda_id !== encomendaIdInput) {
+              return reply.status(400).type('application/problem+json').send(
+                createProblemDetails(
+                  400,
+                  'VINCULO_INCOMPATIVEL',
+                  'Vínculo Incompatível',
+                  'O item vinculado não pertence à encomenda informada.'
+                )
+              );
+            }
+            if (itemContaVinculado.status_entrega !== 'AGUARDANDO_FABRICA') {
+              return reply.status(409).type('application/problem+json').send(
+                createProblemDetails(
+                  409,
+                  'ITEM_NAO_AGUARDANDO_MARCA',
+                  'Item Não Está Aguardando a Marca',
+                  `O item de "${produto.nome}" não está aguardando a marca (situação atual: ${itemContaVinculado.status_entrega}) e não pode entrar num novo pedido.`
+                )
+              );
+            }
+
+            const comprometidos = await comprometidoPorItemConta(request.tenantPrisma, [itemContaVinculado.id]);
+            const jaPedido = comprometidos.get(itemContaVinculado.id) ?? 0;
+            const nestePedido = quantidadePorItemContaNestePedido.get(itemContaVinculado.id) ?? 0;
+            const pendivel = quantidadeAindaPedivel(itemContaVinculado.quantidade, jaPedido + nestePedido);
+            if (quantidade > pendivel) {
+              return reply.status(409).type('application/problem+json').send(
+                createProblemDetails(
+                  409,
+                  'QUANTIDADE_EXCEDE_PENDENCIA',
+                  'Quantidade Excede a Pendência',
+                  pendivel === 0
+                    ? `O item de "${produto.nome}" da cliente já está incluído num pedido aberto à marca e não pode ser pedido de novo.`
+                    : `Só restam ${pendivel} unidade(s) de "${produto.nome}" para pedir para esta cliente (${jaPedido + nestePedido} já estão em pedido à marca); o pedido tentou incluir ${quantidade}.`
+                )
+              );
+            }
+            quantidadePorItemContaNestePedido.set(itemContaVinculado.id, nestePedido + quantidade);
+
+            itemContaIdFinal = itemContaVinculado.id;
+            encomendaIdFinal = itemContaVinculado.encomenda_id ?? null;
+
+            if (encomendaIdFinal) {
+              const encomenda = await request.tenantPrisma.encomenda.findUnique({
+                where: { id: encomendaIdFinal }
+              });
+              if (!encomenda) {
+                return reply.status(404).type('application/problem+json').send(
+                  createProblemDetails(
+                    404,
+                    'ENCOMENDA_NAO_ENCONTRADA',
+                    'Encomenda Não Encontrada',
+                    'A encomenda vinculada não foi encontrada nesta operação.'
+                  )
+                );
+              }
+              if (encomenda.cliente_id !== clienteId) {
+                return reply.status(400).type('application/problem+json').send(
+                  createProblemDetails(
+                    400,
+                    'VINCULO_INCOMPATIVEL',
+                    'Vínculo Incompatível',
+                    'A encomenda vinculada pertence a outra cliente.'
+                  )
+                );
+              }
+              if (encomenda.status === 'CANCELADO' || encomenda.status === 'ENTREGUE') {
+                return reply.status(409).type('application/problem+json').send(
+                  createProblemDetails(
+                    409,
+                    'ENCOMENDA_ENCERRADA',
+                    'Encomenda Encerrada',
+                    'Esta encomenda já foi encerrada e não pode entrar num novo pedido à marca.'
+                  )
+                );
+              }
+            }
+          }
+        }
+
         // Determinação de custo
         let custoUnitarioCentavos: number | null = itemInput.custo_unitario_centavos ?? null;
         let origemCusto: 'TABELA_ORIGINAL' | 'ESTIMADO_PERCENTUAL' | 'DESCONHECIDO' = 'DESCONHECIDO';
@@ -273,6 +541,10 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
             );
           }
           origemCusto = 'TABELA_ORIGINAL';
+        } else if (itemContaVinculado && itemContaVinculado.custo_unitario_centavos !== null) {
+          // Snapshot da encomenda: o custo congelado quando a cliente encomendou.
+          custoUnitarioCentavos = itemContaVinculado.custo_unitario_centavos;
+          origemCusto = itemContaVinculado.origem_custo || 'DESCONHECIDO';
         } else if (produto.custo_centavos !== null && produto.custo_centavos !== undefined) {
           custoUnitarioCentavos = produto.custo_centavos;
           origemCusto = (produto.proveniencia_custo as any) || 'TABELA_ORIGINAL';
@@ -288,17 +560,85 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           quantidade,
           cliente_id: clienteId,
           cliente_nome: clienteNome,
-          encomenda_id: itemInput.encomenda_id?.trim() || null,
-          item_conta_id: itemInput.item_conta_id?.trim() || null,
+          encomenda_id: encomendaIdFinal,
+          item_conta_id: itemContaIdFinal,
           custo_unitario_centavos: custoUnitarioCentavos,
           origem_custo: origemCusto
         });
       }
 
-      // Execução atômica da transação
+      // Domínio puro + espelho antes da transação: a resposta é montada uma
+      // vez e, havendo chave de idempotência, gravada junto com a compra.
       const compraId = gerarUuidV7();
+      const dataPedido = new Date();
+      const domainCompra = new CompraMarca({
+        id: compraId,
+        operacaoId: session.operacaoId,
+        marcaId: marca.id,
+        marcaNome: marca.nome,
+        numeroPedido: numero_pedido?.trim() || null,
+        observacoes: observacoes?.trim() || null,
+        status: 'PEDIDO_REGISTRADO',
+        dataPedido: dataPedido.toISOString(),
+        itens: itensProcessados.map(
+          (i) =>
+            new ItemCompraMarca({
+              operacaoId: session.operacaoId,
+              compraId,
+              produtoId: i.produto_id,
+              destinacao: i.destinacao,
+              clienteId: i.cliente_id,
+              clienteNome: i.cliente_nome,
+              encomendaId: i.encomenda_id,
+              itemContaId: i.item_conta_id,
+              quantidade: i.quantidade,
+              custoUnitarioCentavos: i.custo_unitario_centavos,
+              origemCusto: i.origem_custo
+            })
+        )
+      });
+      const espelho = espelhoComProdutos(
+        domainCompra.gerarEspelhoPorProduto(),
+        await request.tenantPrisma.produto.findMany({
+          where: { id: { in: itensProcessados.map((i) => i.produto_id) } }
+        })
+      );
+      const montarPayload = (itensCriados: any[]) => ({
+        id: domainCompra.id,
+        operacao_id: domainCompra.operacaoId,
+        marca_id: domainCompra.marcaId,
+        marca_nome: domainCompra.marcaNome,
+        numero_pedido: domainCompra.numeroPedido,
+        observacoes: domainCompra.observacoes,
+        status: domainCompra.status,
+        data_pedido: domainCompra.dataPedido,
+        quantidade_total_itens: domainCompra.quantidadeTotalItens,
+        quantidade_itens_clientes: domainCompra.quantidadeItensClientes,
+        quantidade_itens_pronta_entrega: domainCompra.quantidadeItensProntaEntrega,
+        custo_total_estimado_centavos: domainCompra.custoTotalEstimadoCentavos,
+        custo_total_estimado_formatado: domainCompra.custoTotalEstimadoFormatado,
+        espelho_produtos: espelho,
+        itens: itensCriados.map((it: any, idx: number) => ({
+          id: it.id,
+          produto_id: it.produto_id,
+          produto_nome: itensProcessados[idx].produto_nome,
+          destinacao: it.destinacao,
+          quantidade: it.quantidade,
+          quantidade_recebida: it.quantidade_recebida,
+          quantidade_cancelada_falta: it.quantidade_cancelada_falta ?? 0,
+          cliente_id: it.cliente_id,
+          cliente_nome: itensProcessados[idx].cliente_nome,
+          encomenda_id: it.encomenda_id,
+          item_conta_id: it.item_conta_id,
+          custo_unitario_centavos: it.custo_unitario_centavos,
+          origem_custo: it.origem_custo
+        }))
+      });
 
-      const resultado = await (request.tenantPrisma as any).$transaction(async (tx: any) => {
+      // Execução atômica da transação
+      let resultado: any;
+      try {
+        resultado = await (request.tenantPrisma as any).$transaction(async (tx: any) => {
         // Criar CompraMarca
         const compraCriada = await tx.compraMarca.create({
           data: {
@@ -308,7 +648,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
             numero_pedido: numero_pedido?.trim() || null,
             observacoes: observacoes?.trim() || null,
             status: 'PEDIDO_REGISTRADO',
-            data_pedido: new Date()
+            data_pedido: dataPedido
           }
         });
 
@@ -354,74 +694,44 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           }
         });
 
+        // Status da encomenda avança de verdade: aguardando → pedido feito.
+        await recalcularStatusEncomendas(
+          tx,
+          itensProcessados.map((i) => i.encomenda_id)
+        );
+
+        if (chaveIdempotencia) {
+          await tx.registroIdempotencia.create({
+            data: {
+              id: gerarUuidV7(),
+              operacao_id: session.operacaoId,
+              chave: chaveIdempotencia,
+              recurso: 'CRIAR_COMPRA_MARCA',
+              status_code: 201,
+              resposta_json: JSON.stringify(montarPayload(itensCriados))
+            }
+          });
+        }
+
         return { compra: compraCriada, itens: itensCriados };
-      });
+        });
+      } catch (err: any) {
+        // Corrida de retry com a mesma chave: a outra requisição gravou
+        // primeiro; devolve a resposta dela em vez de duplicar o pedido.
+        if (chaveIdempotencia && err?.code === 'P2002') {
+          const registro = await request.tenantPrisma.registroIdempotencia.findUnique({
+            where: {
+              operacao_id_chave: { operacao_id: session.operacaoId, chave: chaveIdempotencia }
+            }
+          });
+          if (registro) {
+            return reply.status(registro.status_code).type('application/json').send(JSON.parse(registro.resposta_json));
+          }
+        }
+        throw err;
+      }
 
-      // Construção do objeto de domínio puro para computação do espelho
-      const domainItens = itensProcessados.map(
-        (i) =>
-          new ItemCompraMarca({
-            operacaoId: session.operacaoId,
-            compraId,
-            produtoId: i.produto_id,
-            destinacao: i.destinacao,
-            clienteId: i.cliente_id,
-            clienteNome: i.cliente_nome,
-            encomendaId: i.encomenda_id,
-            itemContaId: i.item_conta_id,
-            quantidade: i.quantidade,
-            custoUnitarioCentavos: i.custo_unitario_centavos,
-            origemCusto: i.origem_custo
-          })
-      );
-
-      const domainCompra = new CompraMarca({
-        id: compraId,
-        operacaoId: session.operacaoId,
-        marcaId: marca.id,
-        marcaNome: marca.nome,
-        numeroPedido: resultado.compra.numero_pedido,
-        observacoes: resultado.compra.observacoes,
-        status: resultado.compra.status as any,
-        dataPedido: resultado.compra.data_pedido.toISOString(),
-        itens: domainItens
-      });
-
-      const espelho = espelhoComProdutos(
-        domainCompra.gerarEspelhoPorProduto(),
-        await request.tenantPrisma.produto.findMany({ where: { id: { in: itensProcessados.map((i) => i.produto_id) } } })
-      );
-
-      return reply.status(201).send({
-        id: domainCompra.id,
-        operacao_id: domainCompra.operacaoId,
-        marca_id: domainCompra.marcaId,
-        marca_nome: domainCompra.marcaNome,
-        numero_pedido: domainCompra.numeroPedido,
-        observacoes: domainCompra.observacoes,
-        status: domainCompra.status,
-        data_pedido: domainCompra.dataPedido,
-        quantidade_total_itens: domainCompra.quantidadeTotalItens,
-        quantidade_itens_clientes: domainCompra.quantidadeItensClientes,
-        quantidade_itens_pronta_entrega: domainCompra.quantidadeItensProntaEntrega,
-        custo_total_estimado_centavos: domainCompra.custoTotalEstimadoCentavos,
-        custo_total_estimado_formatado: domainCompra.custoTotalEstimadoFormatado,
-        espelho_produtos: espelho,
-        itens: resultado.itens.map((it: any, idx: number) => ({
-          id: it.id,
-          produto_id: it.produto_id,
-          produto_nome: itensProcessados[idx].produto_nome,
-          destinacao: it.destinacao,
-          quantidade: it.quantidade,
-          quantidade_recebida: it.quantidade_recebida,
-          cliente_id: it.cliente_id,
-          cliente_nome: itensProcessados[idx].cliente_nome,
-          encomenda_id: it.encomenda_id,
-          item_conta_id: it.item_conta_id,
-          custo_unitario_centavos: it.custo_unitario_centavos,
-          origem_custo: it.origem_custo
-        }))
-      });
+      return reply.status(201).send(montarPayload(resultado.itens));
     }
   );
 
@@ -536,6 +846,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
             itemContaId: it.item_conta_id,
             quantidade: it.quantidade,
             quantidadeRecebida: it.quantidade_recebida,
+            quantidadeCanceladaFalta: it.quantidade_cancelada_falta || 0,
             custoUnitarioCentavos: it.custo_unitario_centavos,
             origemCusto: it.origem_custo as any
           })
@@ -578,6 +889,11 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           destinacao: it.destinacao,
           quantidade: it.quantidade,
           quantidade_recebida: it.quantidade_recebida,
+          quantidade_cancelada_falta: it.quantidade_cancelada_falta || 0,
+          quantidade_pendente: Math.max(
+            0,
+            it.quantidade - it.quantidade_recebida - (it.quantidade_cancelada_falta || 0)
+          ),
           cliente_id: it.cliente_id,
           cliente_nome: it.cliente?.nome || null,
           encomenda_id: it.encomenda_id,
@@ -603,7 +919,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           marca: true,
           itens: {
             include: {
-              produto: true,
+              produto: { include: { codigos: true } },
               cliente: true
             }
           }
@@ -641,6 +957,9 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           produto_nome: it.produto.nome,
           variante: it.produto.variante,
           codigo_barras: it.produto.codigo_barras,
+          codigo_revista: it.produto.codigo_revista,
+          // Todos os códigos conhecidos (aprendidos inclusive): bipar casa por qualquer um.
+          codigos: it.produto.codigos.map((c) => ({ id: c.id, tipo: c.tipo, valor: c.valor, fonte: c.fonte })),
           destinacao: it.destinacao,
           cliente_id: it.cliente_id,
           cliente_nome: it.cliente?.nome || null,
@@ -784,18 +1103,12 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      // 4. Validação de cada item conferido
+      // 4. Validação de cada item conferido. Linhas repetidas do mesmo item
+      // são somadas antes de conferir o saldo (senão duas linhas furam o teto).
       const mapaItensCompra = new Map(compra.itens.map((it) => [it.id, it]));
-      const itensValidados: Array<{
-        itemCompra: typeof compra.itens[0];
-        quantidadeConferida: number;
-        destinacao: 'CLIENTE' | 'PRONTA_ENTREGA';
-        clienteId: string | null;
-        itemContaId: string | null;
-      }> = [];
-
+      const agregados = new Map<string, { quantidade: number; destinacao?: string; cliente_id?: string | null; item_conta_id?: string | null }>();
       for (const itemInput of itens_conferidos) {
-        if (!itemInput || !itemInput.item_compra_id) {
+        if (!itemInput || typeof itemInput.item_compra_id !== 'string' || !itemInput.item_compra_id.trim()) {
           return reply.status(400).type('application/problem+json').send(
             createProblemDetails(
               400,
@@ -805,15 +1118,34 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
             )
           );
         }
+        const chave = itemInput.item_compra_id.trim();
+        const atual = agregados.get(chave) ?? { quantidade: 0 };
+        atual.quantidade += itemInput.quantidade;
+        atual.destinacao = atual.destinacao ?? itemInput.destinacao;
+        atual.cliente_id = atual.cliente_id ?? itemInput.cliente_id;
+        atual.item_conta_id = atual.item_conta_id ?? itemInput.item_conta_id;
+        agregados.set(chave, atual);
+      }
 
-        const itemCompra = mapaItensCompra.get(itemInput.item_compra_id.trim());
+      const itensValidados: Array<{
+        itemCompra: typeof compra.itens[0];
+        quantidadeConferida: number;
+        destinacao: 'CLIENTE' | 'PRONTA_ENTREGA';
+        clienteId: string | null;
+        itemContaId: string | null;
+        encomendaId: string | null;
+      }> = [];
+      const conferidoPorItemConta = new Map<string, number>();
+
+      for (const [itemCompraId, itemInput] of agregados) {
+        const itemCompra = mapaItensCompra.get(itemCompraId);
         if (!itemCompra) {
           return reply.status(404).type('application/problem+json').send(
             createProblemDetails(
               404,
               'ITEM_COMPRA_NAO_ENCONTRADO',
               'Item Não Pertence a esta Compra',
-              `O item ${itemInput.item_compra_id} não pertence à compra informada.`
+              `O item ${itemCompraId} não pertence à compra informada.`
             )
           );
         }
@@ -830,28 +1162,142 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           );
         }
 
-        const pendente = itemCompra.quantidade - itemCompra.quantidade_recebida;
+        // Conferência respeita a falta já registrada: unidade cancelada por
+        // falta não pode ser conferida depois (issue #16, P0).
+        const falta = itemCompra.quantidade_cancelada_falta || 0;
+        const pendente = itemCompra.quantidade - itemCompra.quantidade_recebida - falta;
         if (qtd > pendente) {
           return reply.status(400).type('application/problem+json').send(
             createProblemDetails(
               400,
               'EXCEDENTE_NAO_PERMITIDO',
               'Quantidade Excedente Não Permitida',
-              `Não é permitido conferir ${qtd} un para "${itemCompra.produto.nome}". O saldo pendente da compra é de apenas ${pendente} un.`
+              `Não é permitido conferir ${qtd} un para "${itemCompra.produto.nome}". O saldo pendente da compra é de apenas ${pendente} un` +
+                (falta > 0 ? ` (${falta} un já foram canceladas por falta da marca).` : '.')
             )
           );
         }
 
-        const destinacaoFinal = itemInput.destinacao || (itemCompra.destinacao as any);
-        const clienteIdFinal = itemInput.cliente_id || itemCompra.cliente_id;
-        const itemContaIdFinal = itemInput.item_conta_id || itemCompra.item_conta_id;
+        const destinacaoFinal = (itemInput.destinacao || itemCompra.destinacao) as string;
+        if (destinacaoFinal !== 'CLIENTE' && destinacaoFinal !== 'PRONTA_ENTREGA') {
+          return reply.status(400).type('application/problem+json').send(
+            createProblemDetails(
+              400,
+              'DESTINACAO_INVALIDA',
+              'Destinação Inválida',
+              'A destinação deve ser obrigatoriamente "CLIENTE" ou "PRONTA_ENTREGA".'
+            )
+          );
+        }
+
+        let clienteIdFinal: string | null = null;
+        let itemContaIdFinal: string | null = null;
+        let encomendaIdFinal: string | null = itemCompra.encomenda_id ?? null;
+
+        if (destinacaoFinal === 'CLIENTE') {
+          clienteIdFinal = itemInput.cliente_id?.trim() || itemCompra.cliente_id;
+          itemContaIdFinal = itemInput.item_conta_id?.trim() || itemCompra.item_conta_id;
+
+          if (itemCompra.cliente_id && clienteIdFinal !== itemCompra.cliente_id) {
+            return reply.status(400).type('application/problem+json').send(
+              createProblemDetails(
+                400,
+                'VINCULO_INCOMPATIVEL',
+                'Vínculo Incompatível',
+                `O item de "${itemCompra.produto.nome}" já está vinculado a outra cliente neste pedido.`
+              )
+            );
+          }
+          if (itemCompra.item_conta_id && itemContaIdFinal !== itemCompra.item_conta_id) {
+            return reply.status(400).type('application/problem+json').send(
+              createProblemDetails(
+                400,
+                'VINCULO_INCOMPATIVEL',
+                'Vínculo Incompatível',
+                `O item de "${itemCompra.produto.nome}" já está vinculado a outra encomenda neste pedido.`
+              )
+            );
+          }
+          if (!clienteIdFinal) {
+            return reply.status(400).type('application/problem+json').send(
+              createProblemDetails(
+                400,
+                'CLIENTE_OBRIGATORIO',
+                'Cliente Obrigatório para Vínculo',
+                `O item do produto "${itemCompra.produto.nome}" com destinação CLIENTE exige a identificação nominal de uma cliente.`
+              )
+            );
+          }
+          const cliente = await request.tenantPrisma.cliente.findUnique({ where: { id: clienteIdFinal } });
+          if (!cliente) {
+            return reply.status(404).type('application/problem+json').send(
+              createProblemDetails(
+                404,
+                'CLIENTE_NAO_ENCONTRADA',
+                'Cliente Não Encontrada',
+                'A cliente vinculada não foi encontrada nesta operação.'
+              )
+            );
+          }
+
+          if (itemContaIdFinal) {
+            const itemConta = await request.tenantPrisma.itemConta.findUnique({
+              where: { id: itemContaIdFinal },
+              include: { conta: true }
+            });
+            if (!itemConta) {
+              return reply.status(404).type('application/problem+json').send(
+                createProblemDetails(
+                  404,
+                  'ITEM_CONTA_NAO_ENCONTRADO',
+                  'Item da Encomenda Não Encontrado',
+                  'O item de conta vinculado não foi encontrado nesta operação.'
+                )
+              );
+            }
+            if (itemConta.produto_id !== itemCompra.produto_id || itemConta.conta.cliente_id !== clienteIdFinal) {
+              return reply.status(400).type('application/problem+json').send(
+                createProblemDetails(
+                  400,
+                  'VINCULO_INCOMPATIVEL',
+                  'Vínculo Incompatível',
+                  'O item vinculado é de outro produto ou de outra cliente.'
+                )
+              );
+            }
+            if (itemConta.status_entrega !== 'AGUARDANDO_FABRICA') {
+              return reply.status(409).type('application/problem+json').send(
+                createProblemDetails(
+                  409,
+                  'ITEM_NAO_AGUARDANDO_MARCA',
+                  'Item Não Está Aguardando a Marca',
+                  `O item de "${itemCompra.produto.nome}" não está aguardando a marca (situação atual: ${itemConta.status_entrega}).`
+                )
+              );
+            }
+            const jaConferidoNesteLote = conferidoPorItemConta.get(itemConta.id) ?? 0;
+            if (jaConferidoNesteLote + qtd > itemConta.quantidade) {
+              return reply.status(409).type('application/problem+json').send(
+                createProblemDetails(
+                  409,
+                  'QUANTIDADE_EXCEDE_PENDENCIA',
+                  'Quantidade Excede a Pendência',
+                  `A encomenda só aguarda ${itemConta.quantidade} un de "${itemCompra.produto.nome}"; não dá para reservar ${jaConferidoNesteLote + qtd} un para a cliente.`
+                )
+              );
+            }
+            conferidoPorItemConta.set(itemConta.id, jaConferidoNesteLote + qtd);
+            encomendaIdFinal = itemConta.encomenda_id ?? encomendaIdFinal;
+          }
+        }
 
         itensValidados.push({
           itemCompra,
           quantidadeConferida: qtd,
-          destinacao: destinacaoFinal,
+          destinacao: destinacaoFinal as 'CLIENTE' | 'PRONTA_ENTREGA',
           clienteId: clienteIdFinal,
-          itemContaId: itemContaIdFinal
+          itemContaId: itemContaIdFinal,
+          encomendaId: encomendaIdFinal
         });
       }
 
@@ -867,7 +1313,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           const itemAtualizado = await tx.itemCompraMarca.update({
             where: { id: itemCompra.id },
             data: {
-              quantidade_recebida: itemCompra.quantidade_recebida + quantidadeConferida
+              quantidade_recebida: { increment: quantidadeConferida }
             }
           });
           itensAtualizados.push(itemAtualizado);
@@ -910,12 +1356,21 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
             // O frasco está presente mas reservado para a dona
             reservadosPosterior = reservadosAnterior + quantidadeConferida;
 
-            // Atualiza status do ItemConta para RESERVADO_PRESENTE
+            // Só o que chegou fica reservado/cobrável/entregável: parcial
+            // divide a linha do ItemConta (1 reservada + restante aguardando).
             if (itemContaId) {
-              await tx.itemConta.update({
-                where: { id: itemContaId },
-                data: { status_entrega: 'RESERVADO_PRESENTE' }
-              });
+              const itemContaAtual = await tx.itemConta.findUnique({ where: { id: itemContaId } });
+              if (!itemContaAtual || itemContaAtual.status_entrega !== 'AGUARDANDO_FABRICA' || quantidadeConferida > itemContaAtual.quantidade) {
+                throw new DomainError(
+                  createProblemDetails(
+                    409,
+                    'ITEM_NAO_AGUARDANDO_MARCA',
+                    'Item Não Está Aguardando a Marca',
+                    'O item vinculado mudou de situação e não pode ser reservado nesta conferência.'
+                  )
+                );
+              }
+              await separarQuantidadeItemConta(tx, itemContaAtual, quantidadeConferida, 'RESERVADO_PRESENTE');
             }
           } else {
             // Destinação pronta-entrega: frasco disponível livremente para venda
@@ -981,6 +1436,12 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           where: { id: compra.id },
           data: { status: novoStatusCompra }
         });
+
+        // Status das encomendas avança: pedido feito → parcialmente recebido/recebido.
+        await recalcularStatusEncomendas(
+          tx,
+          itensValidados.map((v) => v.encomendaId)
+        );
 
         // D. Registro de Auditoria nominal (NFR-003, AD-1)
         await tx.registroAuditoria.create({
@@ -1178,12 +1639,13 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
         await tx.itemCompraMarca.update({
           where: { id: itemCompra.id },
           data: {
-            quantidade_cancelada_falta: faltaAtual + quantidade_em_falta
+            quantidade_cancelada_falta: { increment: quantidade_em_falta }
           }
         });
 
         let ajusteContaCliente: any = null;
         let obrigacaoContabil: any = null;
+        let encomendaIdFalta: string | null = itemCompra.encomenda_id ?? null;
 
         // B. Se for encomenda de cliente, ajustar ItemConta e Conta
         if (itemCompra.item_conta_id) {
@@ -1193,13 +1655,25 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           });
 
           if (itemConta) {
-            // Atualiza status do ItemConta para CANCELADO_FALTA_FABRICA
-            await tx.itemConta.update({
-              where: { id: itemConta.id },
-              data: {
-                status_entrega: 'CANCELADO_FALTA_FABRICA'
-              }
-            });
+            encomendaIdFalta = itemConta.encomenda_id ?? encomendaIdFalta;
+            if (
+              itemConta.status_entrega === 'ENTREGUE' ||
+              itemConta.status_entrega === 'CANCELADO' ||
+              itemConta.status_entrega === 'CANCELADO_FALTA_FABRICA' ||
+              quantidade_em_falta > itemConta.quantidade
+            ) {
+              throw new DomainError(
+                createProblemDetails(
+                  409,
+                  'FALTA_INCOMPATIVEL_COM_ITEM',
+                  'Falta Incompatível com o Item',
+                  'A quantidade em falta não cabe no que ainda aguarda a marca nesta encomenda.'
+                )
+              );
+            }
+            // Falta parcial não cancela o item inteiro: divide a linha e só a
+            // quantidade que faltou vira CANCELADO_FALTA_FABRICA.
+            await separarQuantidadeItemConta(tx, itemConta, quantidade_em_falta, 'CANCELADO_FALTA_FABRICA');
 
             // Valor do item cancelado a abater da conta
             const valorAbatimentoCentavos = itemConta.preco_unitario_centavos * quantidade_em_falta;
@@ -1255,7 +1729,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
                 : contaAtual.total_pago >= novoValorTotalConta
                 ? 'QUITADA'
                 : contaAtual.total_pago > 0
-                ? 'PAGA_PARCIAL'
+                ? 'PARCIALMENTE_PAGA'
                 : 'ABERTA';
 
             await tx.conta.update({
@@ -1290,6 +1764,8 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
           where: { id: compra.id },
           data: { status: novoStatusCompra }
         });
+
+        await recalcularStatusEncomendas(tx, [encomendaIdFalta]);
 
         // D. Auditoria nominal
         await tx.registroAuditoria.create({

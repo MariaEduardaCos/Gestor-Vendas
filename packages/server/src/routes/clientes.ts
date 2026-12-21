@@ -3,7 +3,8 @@ import {
   Cliente,
   formatarTelefone,
   gerarUuidV7,
-  createProblemDetails
+  createProblemDetails,
+  statusItemCancelado
 } from '@consultorasync/core';
 import { calcularStatusEntregaConta } from './vendas.js';
 import { lerPaginacao } from '../lib/validacao.js';
@@ -200,7 +201,7 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
         endereco: cliente.endereco,
         saldo_credito_centavos: cliente.saldo_credito_centavos,
         contas: cliente.contas.map((c: any) => {
-          const itensValidos = (c.itens || []).filter((i: any) => i.status_entrega !== 'CANCELADO');
+          const itensValidos = (c.itens || []).filter((i: any) => !statusItemCancelado(i.status_entrega));
           const totalSemAguardados =
             c.itens && c.itens.length > 0
               ? itensValidos

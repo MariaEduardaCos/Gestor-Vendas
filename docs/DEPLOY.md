@@ -53,7 +53,7 @@ O script só preenche tabelas vazias e grava tudo de uma vez (se falhar, nada fi
 - Toda vez que o código for enviado ao GitHub (branch `main`), o Render publica a nova versão sozinho.
 - No primeiro acesso, use **Criar conta** na tela de entrada. A conta de demonstração não existe em produção.
 - O celular abre o mesmo endereço; como é HTTPS, a câmera para ler códigos de barras funciona.
-- Tokens opcionais (`COSMOS_TOKEN`, `SI5_TOKEN`) são adicionados em **Environment** no painel do Render.
+- Tokens opcionais (`COSMOS_TOKEN`, `SI5_TOKEN`) são adicionados em **Environment** no painel do Render (detalhes abaixo).
 
 ## Desenvolvimento local (neste computador)
 
@@ -64,3 +64,38 @@ npm run db:local
 ```
 
 Isso sobe um PostgreSQL na porta 5433 com os dados em `packages/server/.pg-local`. Rode uma vez depois de ligar o computador. Os testes do servidor usam o schema separado `testes` nesse mesmo banco.
+
+## Pesquisa online de código de barras (tokens opcionais, mas recomendados)
+
+Quando ela bipa um código que não está no cadastro nem no catálogo, o servidor
+pesquisa o produto em bases externas, nesta ordem: **Cosmos Bluesoft** (nome,
+marca, preço médio e foto) → **SI5 Global** (nome, marca e foto) → **Open
+Beauty Facts** (aberta, sem conta, mas conhece poucos produtos de venda direta
+no Brasil). Sem nenhum token, só a base aberta responde — a tela avisa que a
+busca está limitada, em vez de fingir que pesquisou nas bases fortes. O
+resultado externo é só rascunho para o cadastro, com revisão dela; o caminho
+principal continua sendo vincular o código ao produto que ela já tem ("É este
+aqui?"), que não depende de token nenhum.
+
+Para ligar as bases fortes (uma vez, ~10 minutos):
+
+1. **Cosmos Bluesoft**: crie a conta gratuita em https://cosmos.bluesoft.com.br
+   e copie o token de API do painel da conta.
+2. **SI5 Global**: crie a conta gratuita em https://global.si5.com.br e copie
+   o token de API.
+3. No painel do Render, abra o serviço → **Environment** → **Add Environment
+   Variable** e adicione `COSMOS_TOKEN` e `SI5_TOKEN` com os valores copiados.
+   Nunca cole esses tokens no GitHub, em conversa ou em arquivo do repositório.
+4. Salve: o Render republica o serviço sozinho (uns minutos).
+5. **Teste**: no sistema, bipe/digite o código de barras de uma embalagem que
+   não esteja cadastrada e toque em "Pesquisar na internet". Se vier nome/foto
+   com a fonte "Cosmos Bluesoft" ou "SI5 Global", está funcionando. Se a tela
+   disser que a busca está limitada, o token não entrou (confira o nome exato
+   da variável e se a republicação terminou). Nos logs do Render, cada fonte
+   registra `consulta-online: fonte respondeu/falhou` (sem token nem dados da
+   revendedora) para diagnosticar.
+
+Variáveis relacionadas: `OPEN_BEAUTY_FACTS=0` desliga a base aberta;
+`CONSULTA_ONLINE=0` desliga a pesquisa online inteira. As cotas gratuitas são
+pequenas, por isso o sistema guarda o resultado de cada código e limita as
+pesquisas novas por dia e por operação.

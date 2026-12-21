@@ -1,5 +1,5 @@
-import type { PrismaClient } from '@prisma/client';
-import { chaveProdutoCatalogo, gerarUuidV7, normalizarTexto, type LinhaCatalogo } from '@consultorasync/core';
+import type { Prisma, PrismaClient, ProdutoReferencia } from '@prisma/client';
+import { chaveProdutoCatalogo, chavesCandidatasCatalogo, gerarUuidV7, normalizarTexto, variantesCodigoBarras, type LinhaCatalogo } from '@consultorasync/core';
 
 export interface ResumoCargaOficial {
   marca: string;
@@ -9,10 +9,48 @@ export interface ResumoCargaOficial {
   total: number;
 }
 
+type Db = PrismaClient | Prisma.TransactionClient;
+
+/**
+ * Acha a referência que já existe para esta linha, por qualquer identidade que
+ * ela já tenha tido: chave atual ou antiga (inclusive a derivada do EAN),
+ * código da revista ou código de barras em forma equivalente. É o que impede
+ * duplicar a referência quando uma carga futura traz o EAN de um item que
+ * nasceu só com código da revista (#17/#18).
+ */
+export async function acharReferenciaExistente(
+  db: Db,
+  marcaChave: string,
+  linha: Pick<LinhaCatalogo, 'codigoBarras' | 'codigoRevista' | 'nome' | 'variante'>
+): Promise<ProdutoReferencia | null> {
+  const candidatas = await db.produtoReferencia.findMany({
+    where: {
+      marca_chave: marcaChave,
+      OR: [
+        { chave: { in: chavesCandidatasCatalogo(linha) } },
+        ...(linha.codigoRevista ? [{ codigo_revista: linha.codigoRevista }] : []),
+        ...(linha.codigoBarras ? [{ codigo_barras: { in: variantesCodigoBarras(linha.codigoBarras) } }] : [])
+      ]
+    },
+    orderBy: [{ atualizado_em: 'desc' }, { id: 'asc' }]
+  });
+  if (candidatas.length === 0) return null;
+  // Prefere quem casa pelo código da revista (identidade da campanha), depois pelo EAN.
+  return (
+    candidatas.find((r) => linha.codigoRevista && r.codigo_revista === linha.codigoRevista) ??
+    candidatas.find((r) => linha.codigoBarras && r.codigo_barras && variantesCodigoBarras(linha.codigoBarras).includes(r.codigo_barras)) ??
+    candidatas[0]
+  );
+}
+
 /**
  * Carga oficial da campanha de uma marca no catálogo de referência (vale para todas as
  * revendedoras). Feita pela administração do sistema, uma vez por ciclo.
  * Guarda só dados de revista: códigos, nome, variante, preço e foto.
+ *
+ * Recarga nunca apaga código: codigo_barras/codigo_revista/imagem_url usam
+ * coalesce (linha sem o dado mantém o que já estava, inclusive EAN aprendido
+ * ou contribuído), e a identidade (chave) da referência existente não muda.
  */
 export async function carregarCatalogoOficial(
   db: PrismaClient,
@@ -32,13 +70,13 @@ export async function carregarCatalogoOficial(
 
   await db.$transaction(async (tx) => {
     for (const [indice, l] of linhas.entries()) {
-      const chave = chaveProdutoCatalogo(l);
-      const existente = await tx.produtoReferencia.findUnique({ where: { marca_chave_chave: { marca_chave: marcaChave, chave } } });
+      const existente = await acharReferenciaExistente(tx, marcaChave, l);
       const dados = {
         marca_nome: marca,
         nome: l.nome,
         variante: l.variante,
-        codigo_barras: l.codigoBarras,
+        // Coalesce: carga sem EAN (o caso de todo o catálogo inicial) não apaga o EAN conhecido.
+        codigo_barras: l.codigoBarras ?? existente?.codigo_barras ?? null,
         codigo_revista: l.codigoRevista ?? existente?.codigo_revista ?? null,
         imagem_url: l.imagemUrl ?? existente?.imagem_url ?? null,
         preco_sugerido_centavos: l.precoVendaCentavos,
@@ -50,7 +88,7 @@ export async function carregarCatalogoOficial(
         await tx.produtoReferencia.update({ where: { id: existente.id }, data: dados });
         atualizados++;
       } else {
-        await tx.produtoReferencia.create({ data: { id: gerarUuidV7(), marca_chave: marcaChave, chave, ...dados } });
+        await tx.produtoReferencia.create({ data: { id: gerarUuidV7(), marca_chave: marcaChave, chave: chaveProdutoCatalogo(l), ...dados } });
         criados++;
       }
     }

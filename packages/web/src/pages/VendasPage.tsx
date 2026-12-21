@@ -3,6 +3,8 @@ import { useApiGet, formatarReais, formatarData } from '../lib/api';
 import { useAcoes } from '../app/AcoesContext';
 import { Botao, CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Situacao, Tabela } from '../layout/ui';
 import { resumoItens, type ContaListagem } from '../types/gestao';
+import { BotaoMensagem } from '../app/mensagens/BotaoMensagem';
+import { valoresCobrancaConta, valoresItens } from '../app/mensagens/modelos';
 
 type Filtro = 'entregar' | 'todas';
 
@@ -49,7 +51,26 @@ export function VendasPage() {
               { titulo: 'Data', render: (c) => formatarData(c.criado_em), soComputador: true },
               { titulo: 'Tipo', render: (c) => (c.encomenda_id ? 'Encomenda' : 'Pronta-entrega'), soComputador: true },
               { titulo: 'Total', alinhar: 'direita', render: (c) => formatarReais(c.valor_total) },
-              { titulo: 'Entrega', render: (c) => <Situacao codigo={c.status_entrega} /> }
+              { titulo: 'Entrega', render: (c) => <Situacao codigo={c.status_entrega} /> },
+              {
+                titulo: 'Mensagem',
+                render: (c) => {
+                  const separados = c.itens.filter((i) => i.status_entrega === 'RESERVADO_PRESENTE');
+                  return (
+                    <BotaoMensagem
+                      cliente={c.cliente}
+                      valores={{
+                        ...valoresCobrancaConta(c.cobranca),
+                        itens: valoresItens(separados.length ? separados : c.itens),
+                        valor: formatarReais(c.valor_total)
+                      }}
+                      categoriaSugerida={separados.length ? 'ENCOMENDA_PRONTA' : 'GERAL'}
+                      rotulo={separados.length ? 'Avisar que chegou' : 'Mensagem'}
+                      variante="compacto"
+                    />
+                  );
+                }
+              }
             ]}
           />
         </EstadoCarregamento>

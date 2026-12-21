@@ -15,7 +15,8 @@ const caminhos = {
   mais_sinal: 'M12 5v14M5 12h14',
   caixa: 'M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7zM9 12l2 2 4-4',
   seta: 'M9 18l6-6-6-6',
-  fechar: 'M18 6 6 18M6 6l12 12'
+  fechar: 'M18 6 6 18M6 6l12 12',
+  mensagem: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'
 } as const;
 
 export type NomeIcone = keyof typeof caminhos;

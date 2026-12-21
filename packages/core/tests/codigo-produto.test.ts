@@ -69,3 +69,27 @@ describe('Dígito verificador do código de barras', () => {
     expect(digitoVerificadorValido('71612')).toBe(false);
   });
 });
+
+describe('Múltiplos códigos e vínculo aprendido (#17/#18)', () => {
+  it('produto só com código da revista passa a ser achado pelo EAN aprendido, em qualquer forma', () => {
+    const siage = {
+      codigo_barras: null,
+      codigo_revista: '55676',
+      codigos: [
+        { tipo: 'REVISTA' as const, valor: '55676' },
+        { tipo: 'EAN' as const, valor: '7891033000011' }
+      ]
+    };
+    expect(produtoTemCodigo(siage, '7891033000011')).toBe(true);
+    expect(produtoTemCodigo(siage, '07891033000011')).toBe(true); // GTIN-14
+    expect(produtoTemCodigo(siage, '55676')).toBe(true);
+    expect(produtoTemCodigo(siage, '7891033000028')).toBe(false);
+  });
+
+  it('SKU da marca e código interno casam digitados, sem diferenciar caixa', () => {
+    const p = { codigos: [{ tipo: 'SKU_MARCA' as const, valor: 'BOT-123' }, { tipo: 'INTERNO' as const, valor: 'PRAT-7' }] };
+    expect(produtoTemCodigo(p, 'bot-123')).toBe(true);
+    expect(produtoTemCodigo(p, 'PRAT-7')).toBe(true);
+    expect(produtoTemCodigo(p, 'outro')).toBe(false);
+  });
+});

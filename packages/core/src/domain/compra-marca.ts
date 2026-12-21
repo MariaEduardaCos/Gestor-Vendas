@@ -6,6 +6,25 @@ import type { OrigemCustoItem } from './encomenda.js';
 export type DestinacaoItemCompra = 'CLIENTE' | 'PRONTA_ENTREGA';
 export type StatusCompraMarca = 'PEDIDO_REGISTRADO' | 'CONFERENCIA_EM_ANDAMENTO' | 'CONFERIDA' | 'CANCELADA';
 
+/**
+ * Unidades de um item de compra que a marca ainda deve entregar
+ * (pedido − recebido − falta registrada). É o que já está comprometido
+ * num pedido aberto e, portanto, NÃO pode voltar como pendência nem ser
+ * pedido de novo no próximo fechamento (issue #16, P0 duplicidade).
+ */
+export function quantidadeComprometidaCompra(item: {
+  quantidade: number;
+  quantidadeRecebida: number;
+  quantidadeCanceladaFalta: number;
+}): number {
+  return Math.max(0, item.quantidade - item.quantidadeRecebida - item.quantidadeCanceladaFalta);
+}
+
+/** Quanto de um item aguardando a marca ainda pode entrar num novo pedido. */
+export function quantidadeAindaPedivel(quantidadeAguardando: number, quantidadeJaPedida: number): number {
+  return Math.max(0, quantidadeAguardando - quantidadeJaPedida);
+}
+
 export interface DestinacaoNominal {
   tipo: DestinacaoItemCompra;
   quantidade: number;
@@ -37,6 +56,7 @@ export interface ItemCompraMarcaProps {
   custoUnitarioCentavos?: number | null;
   origemCusto?: OrigemCustoItem;
   quantidadeRecebida?: number;
+  quantidadeCanceladaFalta?: number;
   criadoEm?: string;
   atualizadoEm?: string;
 }
@@ -55,6 +75,7 @@ export class ItemCompraMarca {
   public readonly custoUnitarioCentavos: number | null;
   public readonly origemCusto: OrigemCustoItem;
   public quantidadeRecebida: number;
+  public quantidadeCanceladaFalta: number;
   public readonly criadoEm: string;
   public atualizadoEm: string;
 
@@ -113,6 +134,7 @@ export class ItemCompraMarca {
     this.custoUnitarioCentavos = props.custoUnitarioCentavos !== undefined ? props.custoUnitarioCentavos : null;
     this.origemCusto = props.origemCusto ?? 'DESCONHECIDO';
     this.quantidadeRecebida = props.quantidadeRecebida ?? 0;
+    this.quantidadeCanceladaFalta = props.quantidadeCanceladaFalta ?? 0;
     this.criadoEm = props.criadoEm ?? agora;
     this.atualizadoEm = props.atualizadoEm ?? agora;
   }
@@ -122,8 +144,9 @@ export class ItemCompraMarca {
     return this.quantidade * this.custoUnitarioCentavos;
   }
 
+  /** O que ainda pode chegar desta compra: pedido − recebido − falta já registrada. */
   public get pendenteRecebimento(): number {
-    return Math.max(0, this.quantidade - this.quantidadeRecebida);
+    return Math.max(0, this.quantidade - this.quantidadeRecebida - this.quantidadeCanceladaFalta);
   }
 
   public registrarRecebimento(qtd: number): void {
@@ -137,13 +160,13 @@ export class ItemCompraMarca {
         )
       );
     }
-    if (this.quantidadeRecebida + qtd > this.quantidade) {
+    if (qtd > this.pendenteRecebimento) {
       throw new DomainError(
         createProblemDetails(
           400,
           'EXCEDENTE_NAO_PERMITIDO',
           'Quantidade Excedente Não Permitida',
-          `Não é permitido conferir ${qtd} unidade(s). O item possui quantidade máxima de ${this.quantidade} e já foram recebidas ${this.quantidadeRecebida}.`
+          `Não é permitido conferir ${qtd} unidade(s). O item possui quantidade máxima de ${this.quantidade}, já foram recebidas ${this.quantidadeRecebida} e ${this.quantidadeCanceladaFalta} foram canceladas por falta da marca.`
         )
       );
     }
@@ -166,6 +189,8 @@ export class ItemCompraMarca {
       custoUnitarioCentavos: this.custoUnitarioCentavos,
       origemCusto: this.origemCusto,
       quantidadeRecebida: this.quantidadeRecebida,
+      quantidadeCanceladaFalta: this.quantidadeCanceladaFalta,
+      pendenteRecebimento: this.pendenteRecebimento,
       subtotalCustoCentavos: this.subtotalCustoCentavos,
       criadoEm: this.criadoEm,
       atualizadoEm: this.atualizadoEm
@@ -318,7 +343,7 @@ export class CompraMarca {
   }
 
   public get conferenciaCompleta(): boolean {
-    return this.itens.every((i) => i.quantidadeRecebida >= i.quantidade);
+    return this.itens.every((i) => i.pendenteRecebimento === 0);
   }
 
   public conferirItem(itemId: string, qtd: number): void {

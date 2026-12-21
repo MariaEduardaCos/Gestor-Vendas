@@ -243,7 +243,9 @@ export const exportacaoRoutes: FastifyPluginAsync = async (fastify) => {
       auditoria,
       contatosCobranca,
       boletos,
-      lotesEstoque
+      lotesEstoque,
+      produtoCodigos,
+      modelosMensagem
     ] = await Promise.all([
       db.operacao.findFirst({}),
       db.operador.findMany({ select: { id: true, nome: true, ativo: true, criado_em: true } }),
@@ -263,7 +265,9 @@ export const exportacaoRoutes: FastifyPluginAsync = async (fastify) => {
       db.registroAuditoria.findMany({}),
       db.contatoCobranca.findMany({}),
       db.boleto.findMany({}),
-      db.estoqueLote.findMany({})
+      db.estoqueLote.findMany({}),
+      db.produtoCodigo.findMany({}),
+      db.modeloMensagem.findMany({})
     ]);
 
     const copia = {
@@ -290,6 +294,8 @@ export const exportacaoRoutes: FastifyPluginAsync = async (fastify) => {
         contatos_cobranca: contatosCobranca,
         boletos,
         lotes_estoque: lotesEstoque,
+        produto_codigos: produtoCodigos,
+        modelos_mensagem: modelosMensagem,
         auditoria
       }
     };

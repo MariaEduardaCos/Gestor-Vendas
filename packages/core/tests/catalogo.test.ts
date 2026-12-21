@@ -87,9 +87,16 @@ describe('MARCAS_CONHECIDAS', () => {
 });
 
 describe('chaveProdutoCatalogo', () => {
-  it('usa o código quando existe e nome+variante normalizados quando não', async () => {
-    const { chaveProdutoCatalogo } = await import('../src/domain/catalogo.js');
-    expect(chaveProdutoCatalogo({ codigoBarras: '7891033000011', codigoRevista: null, nome: 'X', variante: null })).toBe('cod:7891033000011');
+  it('identidade estável: revista manda, depois nome+variante; EAN novo não re-chaveia (#17/#18)', async () => {
+    const { chaveProdutoCatalogo, chavesCandidatasCatalogo } = await import('../src/domain/catalogo.js');
+    // Item que existia só com código da revista e passa a vir com EAN: mesma chave.
+    const semEan = { codigoBarras: null, codigoRevista: '55676', nome: 'Refil Máscara Siàge', variante: '250g' };
+    const comEan = { ...semEan, codigoBarras: '7891033000011' };
+    expect(chaveProdutoCatalogo(comEan)).toBe(chaveProdutoCatalogo(semEan));
+    expect(chaveProdutoCatalogo(comEan)).toBe('rev:55676');
+    // Sem revista, nome+variante; a chave antiga derivada do EAN continua candidata na procura.
+    expect(chaveProdutoCatalogo({ codigoBarras: '7891033000011', codigoRevista: null, nome: 'X', variante: null })).toBe('nome:x|');
+    expect(chavesCandidatasCatalogo(comEan)).toEqual(expect.arrayContaining(['rev:55676', 'cod:7891033000011']));
     expect(chaveProdutoCatalogo({ codigoBarras: null, nome: 'Hidratante  ÁGUA', variante: '400ml' })).toBe(
       chaveProdutoCatalogo({ codigoBarras: null, nome: 'hidratante agua', variante: '400ML' })
     );

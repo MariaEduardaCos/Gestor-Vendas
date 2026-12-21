@@ -5,7 +5,8 @@ import {
   Encomenda,
   gerarUuidV7,
   createProblemDetails,
-  DomainError
+  DomainError,
+  statusItemCancelado
 } from '@consultorasync/core';
 
 interface ItemEncomendaInput {
@@ -346,15 +347,15 @@ export const encomendasRoutes: FastifyPluginAsync = async (fastify) => {
           if (contaRelacionada) {
             valorTotalConta = contaRelacionada.valor_total;
             totalPagoConta = contaRelacionada.total_pago;
-            const itensValidos = contaRelacionada.itens.filter((i) => i.status_entrega !== 'CANCELADO');
+            const itensValidos = contaRelacionada.itens.filter((i) => !statusItemCancelado(i.status_entrega));
             const totalSemAguardados = itensValidos
               .filter((i) => i.status_entrega !== 'AGUARDANDO_FABRICA')
               .reduce((acc, cur) => acc + cur.quantidade * cur.preco_unitario_centavos, 0);
             saldoCobravelHoje = Math.max(0, totalSemAguardados - totalPagoConta);
           }
 
-          const totalItens = enc.itens.reduce((acc, cur) => acc + cur.quantidade, 0);
-          const totalValor = enc.itens.reduce((acc, cur) => acc + cur.quantidade * cur.preco_unitario_centavos, 0);
+          const totalItens = enc.itens.filter((i) => !statusItemCancelado(i.status_entrega)).reduce((acc, cur) => acc + cur.quantidade, 0);
+          const totalValor = enc.itens.filter((i) => !statusItemCancelado(i.status_entrega)).reduce((acc, cur) => acc + cur.quantidade * cur.preco_unitario_centavos, 0);
 
           return {
             id: enc.id,
@@ -440,15 +441,15 @@ export const encomendasRoutes: FastifyPluginAsync = async (fastify) => {
       if (contaRelacionada) {
         valorTotalConta = contaRelacionada.valor_total;
         totalPagoConta = contaRelacionada.total_pago;
-        const itensValidos = contaRelacionada.itens.filter((i) => i.status_entrega !== 'CANCELADO');
+        const itensValidos = contaRelacionada.itens.filter((i) => !statusItemCancelado(i.status_entrega));
         const totalSemAguardados = itensValidos
           .filter((i) => i.status_entrega !== 'AGUARDANDO_FABRICA')
           .reduce((acc, cur) => acc + cur.quantidade * cur.preco_unitario_centavos, 0);
         saldoCobravelHoje = Math.max(0, totalSemAguardados - totalPagoConta);
       }
 
-      const totalItens = enc.itens.reduce((acc, cur) => acc + cur.quantidade, 0);
-      const totalValor = enc.itens.reduce((acc, cur) => acc + cur.quantidade * cur.preco_unitario_centavos, 0);
+      const totalItens = enc.itens.filter((i) => !statusItemCancelado(i.status_entrega)).reduce((acc, cur) => acc + cur.quantidade, 0);
+      const totalValor = enc.itens.filter((i) => !statusItemCancelado(i.status_entrega)).reduce((acc, cur) => acc + cur.quantidade * cur.preco_unitario_centavos, 0);
 
       return reply.status(200).send({
         id: enc.id,

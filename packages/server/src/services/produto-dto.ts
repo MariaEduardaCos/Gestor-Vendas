@@ -1,4 +1,4 @@
-import type { EstoqueItem, Marca, Produto as ProdutoDb } from '@prisma/client';
+import type { EstoqueItem, Marca, Produto as ProdutoDb, ProdutoCodigo } from '@prisma/client';
 import { Centavos } from '@consultorasync/core';
 
 /**
@@ -14,7 +14,7 @@ export function infoCiclo(p: { ciclo_catalogo: string | null; marca?: { catalogo
 }
 
 /** Produto no formato que as telas recebem (o mesmo de GET /api/produtos). */
-export function produtoParaDTO(p: ProdutoDb & { marca: Marca | null; itens_estoque?: EstoqueItem[] }) {
+export function produtoParaDTO(p: ProdutoDb & { marca: Marca | null; itens_estoque?: EstoqueItem[]; codigos?: ProdutoCodigo[] }) {
   const estoqueItem = p.itens_estoque?.[0];
   return {
     id: p.id,
@@ -25,6 +25,10 @@ export function produtoParaDTO(p: ProdutoDb & { marca: Marca | null; itens_estoq
     variante: p.variante,
     codigo_barras: p.codigo_barras,
     codigo_revista: p.codigo_revista,
+    // Todos os códigos conhecidos (aprendidos inclusive), quando a consulta os trouxe.
+    ...(p.codigos
+      ? { codigos: p.codigos.map((c) => ({ id: c.id, tipo: c.tipo, valor: c.valor, fonte: c.fonte, criado_em: c.criado_em.toISOString() })) }
+      : {}),
     imagem_url: p.imagem_url,
     ...infoCiclo(p),
     preco_venda_centavos: p.preco_venda_centavos,

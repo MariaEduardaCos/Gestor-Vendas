@@ -9,6 +9,7 @@ import {
 } from '@consultorasync/core';
 import { imagemSegura } from './consulta-online.js';
 import { produtoParaDTO } from './produto-dto.js';
+import { sincronizarCodigosDoEspelho } from './produto-codigos.js';
 
 /**
  * Catálogo virtual: a revendedora navega pelo catálogo da campanha das marcas que revende
@@ -36,6 +37,7 @@ interface ProdutoCandidato {
   variante: string | null;
   codigoBarras: string | null;
   codigoRevista: string | null;
+  codigos: Array<{ tipo: 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO'; valor: string }>;
 }
 
 export class ReferenciaNaoEncontrada extends Error {
@@ -107,10 +109,13 @@ async function produtosCandidatos(
       OR: [
         ...(barras.length ? [{ codigo_barras: { in: barras } }] : []),
         ...(revistas.length ? [{ codigo_revista: { in: revistas } }] : []),
+        // Código aprendido na bipagem/conferência também reconhece o produto.
+        ...(barras.length ? [{ codigos: { some: { operacao_id: operacaoId, tipo: 'EAN', valor: { in: barras } } } }] : []),
+        ...(revistas.length ? [{ codigos: { some: { operacao_id: operacaoId, tipo: 'REVISTA', valor: { in: revistas } } } }] : []),
         { nome: { in: refs.map((r) => r.nome), mode: 'insensitive' as const } }
       ]
     },
-    select: { id: true, marca_id: true, nome: true, variante: true, codigo_barras: true, codigo_revista: true }
+    select: { id: true, marca_id: true, nome: true, variante: true, codigo_barras: true, codigo_revista: true, codigos: { select: { tipo: true, valor: true } } }
   });
   return produtos.map((p) => ({
     id: p.id,
@@ -118,7 +123,8 @@ async function produtosCandidatos(
     nome: p.nome,
     variante: p.variante,
     codigoBarras: p.codigo_barras,
-    codigoRevista: p.codigo_revista
+    codigoRevista: p.codigo_revista,
+    codigos: p.codigos as ProdutoCandidato['codigos']
   }));
 }
 
@@ -232,9 +238,17 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       linhaDaReferencia(ref)
     );
     if (existente) {
+      // Enriquece com os códigos da referência que faltarem (só adiciona; o
+      // EAN aprendido na bipagem/conferência nunca é apagado aqui).
+      await sincronizarCodigosDoEspelho(
+        tx as unknown as PrismaClient,
+        sessao.operacaoId,
+        { id: existente.id, codigo_barras: ref.codigo_barras, codigo_revista: ref.codigo_revista },
+        'CATALOGO'
+      );
       const produto = await tx.produto.findFirst({
         where: { id: existente.id, operacao_id: sessao.operacaoId },
-        include: { marca: true, itens_estoque: true }
+        include: { marca: true, itens_estoque: true, codigos: true }
       });
       return { produto: produtoParaDTO(produto!), criado: false };
     }
@@ -266,6 +280,12 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       },
       include: { marca: true, itens_estoque: true }
     });
+    await sincronizarCodigosDoEspelho(
+      tx as unknown as PrismaClient,
+      sessao.operacaoId,
+      { id: produto.id, codigo_barras: produto.codigo_barras, codigo_revista: produto.codigo_revista },
+      'CATALOGO'
+    );
 
     await tx.registroAuditoria.create({
       data: {
@@ -279,6 +299,7 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       }
     });
 
-    return { produto: produtoParaDTO(produto), criado: true };
+    const codigos = await tx.produtoCodigo.findMany({ where: { operacao_id: sessao.operacaoId, produto_id: produto.id } });
+    return { produto: produtoParaDTO({ ...produto, codigos }), criado: true };
   });
 }

@@ -4,7 +4,8 @@ import {
   createProblemDetails,
   DomainError,
   gerarUuidV7,
-  Centavos
+  Centavos,
+  statusItemCancelado
 } from '@consultorasync/core';
 import { calcularStatusEntregaConta } from './vendas.js';
 
@@ -56,7 +57,7 @@ export const contasRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const itensAtivos = conta.itens.filter((i: any) => i.status_entrega !== 'CANCELADO');
+      const itensAtivos = conta.itens.filter((i: any) => !statusItemCancelado(i.status_entrega));
       const itensSemAguardados = itensAtivos.filter((i: any) => i.status_entrega !== 'AGUARDANDO_FABRICA');
       
       const totalSemAguardados = itensSemAguardados.reduce(
