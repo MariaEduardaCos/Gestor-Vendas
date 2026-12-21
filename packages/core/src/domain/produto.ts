@@ -65,8 +65,8 @@ export class Produto {
       throw badRequestError('O preço de venda deve ser um valor inteiro positivo em centavos (maior que zero).');
     }
 
-    let custoFinal: number | null = null;
-    let provenienciaFinal: ProvenienciaCusto = 'DESCONHECIDO';
+    let custoFinal: number | null;
+    let provenienciaFinal: ProvenienciaCusto;
 
     if (props.custoManualCentavos !== undefined && props.custoManualCentavos !== null) {
       const { custoCentavos, provenienciaCusto } = Produto.calcularCusto(props.precoVendaCentavos, {

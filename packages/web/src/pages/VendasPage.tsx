@@ -9,7 +9,7 @@ type Filtro = 'entregar' | 'todas';
 export function VendasPage() {
   const acoes = useAcoes();
   const [filtro, setFiltro] = useState<Filtro>('entregar');
-  const { dados, carregando, erro } = useApiGet<ContaListagem[]>('/vendas');
+  const { dados, carregando, erro , recarregar } = useApiGet<ContaListagem[]>('/vendas');
 
   const lista = (dados ?? []).filter((c) =>
     filtro === 'todas' ? true : c.itens.some((i) => i.status_entrega === 'RESERVADO_PRESENTE')
@@ -33,7 +33,7 @@ export function VendasPage() {
         />
       </div>
       <Cartao>
-        <EstadoCarregamento
+        <EstadoCarregamento aoTentarNovamente={recarregar}
           carregando={carregando}
           erro={erro}
           vazio={lista.length === 0}

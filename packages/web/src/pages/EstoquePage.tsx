@@ -35,7 +35,7 @@ export function EstoquePage() {
   const { token, versaoDados, notificarAlteracao } = useSessao();
   const [aba, setAba] = useState<Aba>('quantidades');
   const [busca, setBusca] = useState('');
-  const { dados, carregando, erro } = useApiGet<EstoqueLinha[]>('/estoque');
+  const { dados, carregando, erro , recarregar } = useApiGet<EstoqueLinha[]>('/estoque');
 
   const [escolhendoProduto, setEscolhendoProduto] = useState(false);
   const [cadastroManual, setCadastroManual] = useState(false);
@@ -84,7 +84,7 @@ export function EstoquePage() {
             className="w-full md:max-w-md min-h-touch-target px-3 mb-4 rounded-md border border-border-strong bg-surface-raised text-body-md"
           />
           <Cartao>
-            <EstadoCarregamento
+            <EstadoCarregamento aoTentarNovamente={recarregar}
               carregando={carregando}
               erro={erro}
               vazio={lista.length === 0}

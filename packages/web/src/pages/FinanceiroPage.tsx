@@ -8,9 +8,9 @@ import { GanhoCartao } from './GanhoCartao';
 
 export function FinanceiroPage() {
   const navegar = useNavigate();
-  const { dados: r, erro } = useApiGet<ResumoFinanceiro>('/relatorios/resumo-financeiro');
+  const { dados: r, erro, recarregar } = useApiGet<ResumoFinanceiro>('/relatorios/resumo-financeiro');
 
-  if (erro) return <p className="p-4 rounded-md bg-status-alert-bg text-status-alert">{erro}</p>;
+  if (erro) return (<div className="p-4 rounded-md bg-status-alert-bg text-status-alert"><p>{erro}</p><button type="button" onClick={recarregar} className="mt-2 min-h-touch-target px-4 rounded-md border border-current font-medium">Tentar de novo</button></div>);
 
   return (
     <>

@@ -75,8 +75,8 @@ export class ItemConta {
       );
     }
 
-    let custoFinal: number | null = null;
-    let origemFinal: OrigemCustoItem = 'DESCONHECIDO';
+    let custoFinal: number | null;
+    let origemFinal: OrigemCustoItem;
 
     if (props.custoUnitarioCentavos !== undefined && props.custoUnitarioCentavos !== null) {
       if (!Number.isInteger(props.custoUnitarioCentavos) || props.custoUnitarioCentavos < 0) {

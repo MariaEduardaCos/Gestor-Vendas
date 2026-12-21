@@ -43,6 +43,8 @@ model Operador {
   pin_hash    String?
   usuario     String?  @unique
   ativo       Boolean  @default(true)
+  // Incrementada no logout e na troca de PIN: invalida tokens emitidos antes.
+  sessao_versao Int    @default(0)
   criado_em   DateTime @default(now())
 
   operacao        Operacao            @relation(fields: [operacao_id], references: [id], onDelete: Cascade)

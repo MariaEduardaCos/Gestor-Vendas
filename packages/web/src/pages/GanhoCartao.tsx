@@ -38,7 +38,7 @@ type Periodo = 'semana' | 'mes' | 'tudo';
 
 export function GanhoCartao() {
   const [periodo, setPeriodo] = useState<Periodo>('mes');
-  const { dados: g, erro } = useApiGet<Ganho>(`/financeiro/ganho?periodo=${periodo}`);
+  const { dados: g, erro, recarregar } = useApiGet<Ganho>(`/financeiro/ganho?periodo=${periodo}`);
   const r = g?.resumo;
 
   return (
@@ -56,7 +56,7 @@ export function GanhoCartao() {
         />
       </div>
 
-      {erro && <p className="p-3 rounded-md bg-status-alert-bg text-status-alert">{erro}</p>}
+      {erro && (<div className="p-3 rounded-md bg-status-alert-bg text-status-alert"><p>{erro}</p><button type="button" onClick={recarregar} className="mt-2 min-h-touch-target px-4 rounded-md border border-current font-medium">Tentar de novo</button></div>)}
       {!g && !erro && <p className="text-ink-muted">Calculando…</p>}
 
       {r && (

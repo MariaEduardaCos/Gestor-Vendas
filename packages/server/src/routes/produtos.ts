@@ -12,6 +12,7 @@ import {
 } from '@consultorasync/core';
 import { consultarCodigoOnline, consultaOnlineDisponivel, FontesIndisponiveis, imagemSegura } from '../services/consulta-online.js';
 import { infoCiclo } from '../services/produto-dto.js';
+import { lerPaginacao } from '../lib/validacao.js';
 
 /** Limite diário de pesquisas online novas por operação (as fontes gratuitas têm cota pequena). */
 const LIMITE_PESQUISAS_DIA = 40;
@@ -43,6 +44,8 @@ interface ProdutosQuery {
   q?: string;
   codigo_barras?: string;
   marca_id?: string;
+  limite?: string;
+  deslocamento?: string;
 }
 
 export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
@@ -210,7 +213,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         orderBy: [
           { nome: 'asc' },
           { variante: 'asc' }
-        ]
+        ],
+        ...lerPaginacao(request.query as Record<string, unknown>)
       });
 
       return reply.status(200).send(

@@ -33,6 +33,9 @@ function conferirConservacao(p: number, r: number, pe: number): void {
  * são automaticamente interceptadas para filtrar ou vincular operacao_id.
  * Impede terminantemente vazamento de dados mesmo quando identificadores primários são fornecidos (FR-002, NFR-002).
  */
+/** Modelos globais (sem operacao_id): catálogo de referência compartilhado entre operações. */
+const MODELOS_GLOBAIS = new Set(['ProdutoReferencia']);
+
 export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string) {
   if (!operacaoId || operacaoId.trim() === '') {
     throw new Error('operacaoId é obrigatório para instanciar o TenantPrismaClient.');
@@ -45,6 +48,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
     query: {
       $allModels: {
         async findMany({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.where = { ...(args.where || {}), operacao_id: normalizedOperacaoId };
           } else {
@@ -53,6 +57,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async findFirst({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.where = { ...(args.where || {}), operacao_id: normalizedOperacaoId };
           } else {
@@ -61,6 +66,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async findFirstOrThrow({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.where = { ...(args.where || {}), operacao_id: normalizedOperacaoId };
           } else {
@@ -69,6 +75,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async findUnique({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.where = { ...(args.where as any), operacao_id: normalizedOperacaoId };
             return query(args);
@@ -81,6 +88,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           }
         },
         async findUniqueOrThrow({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.where = { ...(args.where as any), operacao_id: normalizedOperacaoId };
             return query(args);
@@ -92,6 +100,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           }
         },
         async count({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.where = { ...(args.where || {}), operacao_id: normalizedOperacaoId };
           } else {
@@ -100,6 +109,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async create({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             args.data = { ...(args.data as any), operacao_id: normalizedOperacaoId };
           }
@@ -121,6 +131,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async createMany({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model !== 'Operacao') {
             if (Array.isArray(args.data)) {
               args.data = args.data.map((item: any) => ({
@@ -134,6 +145,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async update({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model === 'Operacao') {
             if (args.where && (args.where as any).id && (args.where as any).id !== normalizedOperacaoId) {
               throw new Error(`Não é permitido modificar uma operação diferente de '${normalizedOperacaoId}'.`);
@@ -157,6 +169,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return atualizado;
         },
         async updateMany({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model === 'Operacao') {
             args.where = { ...(args.where || {}), id: normalizedOperacaoId };
             return query(args);
@@ -171,6 +184,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async delete({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model === 'Operacao') {
             if (args.where && (args.where as any).id && (args.where as any).id !== normalizedOperacaoId) {
               throw new Error(`Não é permitido excluir uma operação diferente de '${normalizedOperacaoId}'.`);
@@ -182,6 +196,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async deleteMany({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model === 'Operacao') {
             args.where = { ...(args.where || {}), id: normalizedOperacaoId };
             return query(args);
@@ -191,6 +206,7 @@ export function createTenantPrisma(basePrisma: PrismaClient, operacaoId: string)
           return query(args);
         },
         async upsert({ model, args, query }) {
+          if (MODELOS_GLOBAIS.has(model)) return query(args);
           if (model === 'Operacao') {
             if (args.where && (args.where as any).id && (args.where as any).id !== normalizedOperacaoId) {
               throw new Error(`Não é permitido realizar upsert em operação diferente de '${normalizedOperacaoId}'.`);

@@ -8,8 +8,9 @@ services:
     region: virginia
     branch: main
     buildCommand: npm ci --include=dev && npm run prisma:generate -w @consultorasync/server && npm run build
-    # Cria ou atualiza as tabelas sem apagar dados (falha se uma mudança exigir apagar algo).
-    startCommand: cd packages/server && npx prisma db push --skip-generate && node dist/index.js
+    # Migrations formais (histórico em packages/server/prisma/migrations).
+    # Banco que já existia antes das migrations: ver docs/MIGRACOES.md (resolve da baseline, uma vez).
+    startCommand: cd packages/server && npx prisma migrate deploy && node dist/index.js
     healthCheckPath: /api/auth/config
     envVars:
       - key: NODE_VERSION

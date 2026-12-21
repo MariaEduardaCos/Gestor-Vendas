@@ -89,6 +89,47 @@ describe('Cadastro, entrada com usuário + PIN e troca de acesso', () => {
     expect(bloqueado.statusCode).toBe(429);
   });
 
+
+  it('logout revoga o token e troca de PIN invalida tokens antigos', async () => {
+    const cadastro = await app.inject({
+      method: 'POST', url: '/api/auth/cadastro',
+      payload: { nome_negocio: 'Revenda Revogacao', nome: 'Rita', usuario: 'teste.auth.rita', pin: '2580' }
+    });
+    const token1 = cadastro.json().token;
+    const ok1 = await app.inject({ method: 'GET', url: '/api/auth/session', headers: { authorization: `Bearer ${token1}` } });
+    expect(ok1.statusCode).toBe(200);
+    await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { authorization: `Bearer ${token1}` } });
+    const depoisLogout = await app.inject({ method: 'GET', url: '/api/auth/session', headers: { authorization: `Bearer ${token1}` } });
+    expect(depoisLogout.statusCode).toBe(401);
+
+    const entrar = await app.inject({ method: 'POST', url: '/api/auth/entrar', payload: { usuario: 'teste.auth.rita', pin: '2580' } });
+    const token2 = entrar.json().token;
+    const troca = await app.inject({
+      method: 'PUT', url: '/api/auth/acesso', headers: { authorization: `Bearer ${token2}` },
+      payload: { usuario: 'teste.auth.rita', pin_atual: '2580', pin_novo: '3690' }
+    });
+    expect(troca.statusCode).toBe(200);
+    expect(troca.json().token).toBeTruthy();
+    const antigo = await app.inject({ method: 'GET', url: '/api/auth/session', headers: { authorization: `Bearer ${token2}` } });
+    expect(antigo.statusCode).toBe(401);
+    const novo = await app.inject({ method: 'GET', url: '/api/auth/session', headers: { authorization: `Bearer ${troca.json().token}` } });
+    expect(novo.statusCode).toBe(200);
+  });
+
+  it('login legado por identificadores também bloqueia após 5 PINs errados', async () => {
+    const cadastro = await app.inject({
+      method: 'POST', url: '/api/auth/cadastro',
+      payload: { nome_negocio: 'Revenda Legado', nome: 'Lia', usuario: 'teste.auth.lia', pin: '2580' }
+    });
+    const { operacao_id, operador_id } = cadastro.json().session;
+    for (let i = 0; i < 5; i++) {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { operacao_id, operador_id, pin: '0000' } });
+      expect(res.statusCode).toBe(401);
+    }
+    const bloqueado = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { operacao_id, operador_id, pin: '2580' } });
+    expect(bloqueado.statusCode).toBe(429);
+  });
+
   it('troca usuário e PIN só com o PIN atual correto', async () => {
     const token = (await app.inject({ method: 'POST', url: '/api/auth/entrar', payload: { usuario: 'teste.auth.ana', pin: '2580' } })).json().token;
     const auth = { authorization: `Bearer ${token}` };

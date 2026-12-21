@@ -99,7 +99,7 @@ describe('Story 1.5: FiltroAntiDuplicacao (Domain Scanner)', () => {
   });
 
   it('podeProcessar deve ser idempotente e não consumir ou mutar a leitura', () => {
-    let tempo = 1000;
+    const tempo = 1000;
     const filtro = new FiltroAntiDuplicacao({
       obterTempo: () => tempo
     });

@@ -25,6 +25,8 @@ interface SessaoContextValue {
   entrar: (token: string, sessao: SessaoInfo) => void;
   /** Recarrega os dados da sessão (ex.: depois de trocar usuário ou PIN). */
   atualizarSessao: () => void;
+  /** Substitui o token guardado (ex.: servidor emitiu token novo ao trocar o PIN). */
+  trocarToken: (novoToken: string) => void;
   sair: () => void;
 }
 
@@ -105,9 +107,13 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
 
   const notificarAlteracao = useCallback(() => setVersaoDados((v) => v + 1), []);
   const atualizarSessao = useCallback(() => setRecarga((r) => r + 1), []);
+  const trocarToken = useCallback((novoToken: string) => {
+    gravarToken(novoToken);
+    setToken(novoToken);
+  }, []);
 
   return (
-    <SessaoContext.Provider value={{ token, sessao, estado, versaoDados, notificarAlteracao, entrar, atualizarSessao, sair }}>
+    <SessaoContext.Provider value={{ token, sessao, estado, versaoDados, notificarAlteracao, entrar, atualizarSessao, trocarToken, sair }}>
       {children}
     </SessaoContext.Provider>
   );

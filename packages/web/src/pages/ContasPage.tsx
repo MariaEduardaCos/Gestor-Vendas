@@ -17,7 +17,7 @@ function emDias(dias: number): string {
 export function ContasPage() {
   const acoes = useAcoes();
   const [filtro, setFiltro] = useState<Filtro>('abertas');
-  const { dados, carregando, erro } = useApiGet<ContaListagem[]>('/vendas');
+  const { dados, carregando, erro , recarregar } = useApiGet<ContaListagem[]>('/vendas');
 
   const todas = dados ?? [];
   const abertas = todas.filter((c) => c.cobranca.saldo_centavos > 0);
@@ -88,7 +88,7 @@ export function ContasPage() {
         />
       </div>
       <Cartao>
-        <EstadoCarregamento
+        <EstadoCarregamento aoTentarNovamente={recarregar}
           carregando={carregando}
           erro={erro}
           vazio={lista.length === 0}

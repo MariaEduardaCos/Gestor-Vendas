@@ -1,5 +1,7 @@
 import fastify, { FastifyInstance, FastifyError } from 'fastify';
 import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
@@ -45,6 +47,22 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const prisma = options.prisma ?? new PrismaClient();
   app.decorate('prisma', prisma);
   app.decorate('buscadorOnline', options.buscadorOnline ?? ((url, init) => fetch(url, init)));
+
+  // Headers de segurança (CSP desligada: o servidor entrega o PWA e o leitor de
+  // código de barras usa câmera/workers; CSP estrita quebraria as telas).
+  app.register(helmet, { contentSecurityPolicy: false });
+
+  // Rate limit geral generoso + teto apertado nas rotas de autenticação/cadastro.
+  // Nos testes fica desligado para não interferir nas suítes.
+  if (process.env.NODE_ENV !== 'test') {
+    app.register(rateLimit, {
+      global: true,
+      max: 600,
+      timeWindow: '1 minute',
+      errorResponseBuilder: () =>
+        createProblemDetails(429, 'MUITAS_REQUISICOES', 'Muitas requisições', 'Aguarde um minuto e tente de novo.')
+    });
+  }
 
   // CORS
   app.register(cors, {

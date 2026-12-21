@@ -48,7 +48,7 @@ export function ClientesPage() {
         className="w-full md:max-w-md min-h-touch-target px-3 mb-4 rounded-md border border-border-strong bg-surface-raised text-body-md"
       />
       <Cartao>
-        <EstadoCarregamento
+        <EstadoCarregamento aoTentarNovamente={clientes.recarregar}
           carregando={clientes.carregando}
           erro={clientes.erro}
           vazio={lista.length === 0}

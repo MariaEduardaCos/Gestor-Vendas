@@ -6,6 +6,7 @@ import {
   createProblemDetails
 } from '@consultorasync/core';
 import { calcularStatusEntregaConta } from './vendas.js';
+import { lerPaginacao } from '../lib/validacao.js';
 
 interface ClienteBody {
   nome: string;
@@ -16,6 +17,8 @@ interface ClienteBody {
 interface ClientesQuery {
   busca?: string;
   q?: string;
+  limite?: string;
+  deslocamento?: string;
 }
 
 export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
@@ -91,9 +94,10 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
     { preHandler: fastify.requireSession },
     async (request, reply) => {
       const termo = (request.query.busca || request.query.q || '').trim();
+      const { take, skip } = lerPaginacao(request.query as Record<string, unknown>);
       const digitosTermo = termo.replace(/\D/g, '');
 
-      let clientes = await request.tenantPrisma.cliente.findMany({
+      const clientes = await request.tenantPrisma.cliente.findMany({
         where: termo.length > 0
           ? {
               OR: [
@@ -102,7 +106,9 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
               ]
             }
           : {},
-        orderBy: { nome: 'asc' }
+        orderBy: { nome: 'asc' },
+        take,
+        skip
       });
 
       // Se a busca contiver dígitos (ex: "6499876"), garante match em telefones formatados como "(64) 99876-5432"

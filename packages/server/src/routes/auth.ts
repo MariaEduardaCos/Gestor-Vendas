@@ -4,6 +4,7 @@ import { criarMarcasIniciais, marcasIniciaisDisponiveis } from '../services/marc
 import { createProblemDetails, gerarUuidV7 } from '@consultorasync/core';
 import { createSessionToken } from '../plugins/session.js';
 import { modoDesenvolvimento } from '../config.js';
+import { validar, schemaCadastro, schemaEntrar, schemaLoginLegado, schemaAcesso } from '../lib/validacao.js';
 
 interface LoginBody {
   operacao_id: string;
@@ -82,11 +83,12 @@ function problema(reply: FastifyReply, status: number, codigo: string, titulo: s
   return reply.status(status).type('application/problem+json').send(createProblemDetails(status, codigo, titulo, detalhe));
 }
 
-function respostaSessao(operacao: { id: string }, operador: { id: string; nome: string; usuario?: string | null }) {
+function respostaSessao(operacao: { id: string }, operador: { id: string; nome: string; usuario?: string | null; sessao_versao?: number }) {
   const token = createSessionToken({
     operacao_id: operacao.id,
     operador_id: operador.id,
-    operador_nome: operador.nome
+    operador_nome: operador.nome,
+    sessao_versao: operador.sessao_versao ?? 0
   });
   return {
     token,
@@ -111,7 +113,11 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
   /** Primeiro acesso: cria o negócio (operação) e a revendedora com usuário e PIN. */
   fastify.post<{ Body: { nome_negocio?: string; nome?: string; usuario?: string; pin?: string; marcas_iniciais?: string[] } }>(
     '/api/auth/cadastro',
+    { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
     async (request, reply) => {
+      const corpo = validar(schemaCadastro, request.body, reply);
+      if (!corpo) return reply;
+      request.body = corpo;
       const nomeNegocio = request.body?.nome_negocio?.trim();
       const nome = request.body?.nome?.trim();
       const usuario = normalizarUsuario(request.body?.usuario);
@@ -151,9 +157,11 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
   );
 
   /** Entrada do dia a dia: usuário + PIN. */
-  fastify.post<{ Body: { usuario?: string; pin?: string } }>('/api/auth/entrar', async (request, reply) => {
-    const usuario = normalizarUsuario(request.body?.usuario);
-    const pin = request.body?.pin ?? '';
+  fastify.post<{ Body: { usuario?: string; pin?: string } }>('/api/auth/entrar', { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const corpo = validar(schemaEntrar, request.body, reply);
+    if (!corpo) return reply;
+    const usuario = normalizarUsuario(corpo.usuario);
+    const pin = corpo.pin ?? '';
     if (!usuario || !pin) {
       return problema(reply, 400, 'BAD_REQUEST', 'Dados incompletos', 'Informe o usuário e o PIN.');
     }
@@ -180,6 +188,9 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     '/api/auth/acesso',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
+      const corpo = validar(schemaAcesso, request.body, reply);
+      if (!corpo) return reply;
+      request.body = corpo;
       const session = request.session!;
       const operador = await fastify.prisma.operador.findFirst({
         where: { id: session.operadorId, operacao_id: session.operacaoId }
@@ -210,9 +221,24 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
 
       const atualizado = await fastify.prisma.operador.update({
         where: { id: operador.id },
-        data: { usuario, ...(pinNovo ? { pin_hash: hashPin(pinNovo) } : {}) }
+        data: {
+          usuario,
+          ...(pinNovo ? { pin_hash: hashPin(pinNovo), sessao_versao: { increment: 1 } } : {})
+        }
       });
-      return reply.status(200).send({ usuario: atualizado.usuario, possui_pin: !!atualizado.pin_hash });
+      return reply.status(200).send({
+        usuario: atualizado.usuario,
+        possui_pin: !!atualizado.pin_hash,
+        // Token novo: a troca de PIN invalida os tokens emitidos antes.
+        token: pinNovo
+          ? createSessionToken({
+              operacao_id: atualizado.operacao_id,
+              operador_id: atualizado.id,
+              operador_nome: atualizado.nome,
+              sessao_versao: atualizado.sessao_versao
+            })
+          : undefined
+      });
     }
   );
 
@@ -220,11 +246,19 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
    * Entrada por identificadores (usada pelos testes e integrações internas).
    * Fora do modo desenvolvimento, exige que a pessoa tenha PIN.
    */
-  fastify.post<{ Body: LoginBody }>('/api/auth/login', async (request, reply) => {
-    const { operacao_id, operador_id, pin } = request.body || {};
+  fastify.post<{ Body: LoginBody }>('/api/auth/login', { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const corpo = validar(schemaLoginLegado, request.body, reply);
+    if (!corpo) return reply;
+    const { operacao_id, operador_id, pin } = corpo;
 
     if (!operacao_id || !operador_id) {
       return problema(reply, 400, 'BAD_REQUEST', 'Requisição Inválida', 'Os campos operacao_id e operador_id são obrigatórios.');
+    }
+
+    const chaveBloqueio = `legado:${operacao_id}:${operador_id}`;
+    const bloqueioLegado = minutosBloqueado(chaveBloqueio);
+    if (bloqueioLegado > 0) {
+      return problema(reply, 429, 'MUITAS_TENTATIVAS', 'Acesso bloqueado', `Muitas tentativas erradas. Tente de novo em ${bloqueioLegado} min.`);
     }
 
     const operacao = await fastify.prisma.operacao.findUnique({ where: { id: operacao_id } });
@@ -244,12 +278,14 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
         return problema(reply, 401, 'UNAUTHORIZED', 'PIN Inválido', 'O PIN de acesso do operador é obrigatório.');
       }
       if (!conferirPin(pin, operador.pin_hash)) {
+        registrarFalha(chaveBloqueio);
         return problema(reply, 401, 'UNAUTHORIZED', 'PIN Inválido', 'O PIN informado para o operador está incorreto.');
       }
     } else if (!modoDesenvolvimento()) {
       return problema(reply, 401, 'UNAUTHORIZED', 'PIN Obrigatório', 'Defina um PIN para esta pessoa antes de entrar.');
     }
 
+    tentativas.delete(chaveBloqueio);
     return reply.status(200).send(respostaSessao(operacao, operador));
   });
 
@@ -269,7 +305,12 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 
-  fastify.post('/api/auth/logout', { preHandler: fastify.requireSession }, async (_request, reply) => {
+  fastify.post('/api/auth/logout', { preHandler: fastify.requireSession }, async (request, reply) => {
+    // Revoga de verdade: incrementa a versão e todos os tokens antigos param de valer.
+    await fastify.prisma.operador.update({
+      where: { id: request.session!.operadorId },
+      data: { sessao_versao: { increment: 1 } }
+    });
     return reply.status(200).send({ success: true });
   });
 

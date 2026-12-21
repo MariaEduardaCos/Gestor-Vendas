@@ -53,7 +53,7 @@ export const cobrancaRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      await fastify.prisma.$transaction(async (tx) => {
+      await request.tenantPrisma.$transaction(async (tx) => {
         await tx.parcelaConta.deleteMany({ where: { conta_id: conta.id, operacao_id: session.operacaoId } });
         for (const [i, vencimento] of vencimentos.entries()) {
           await tx.parcelaConta.create({

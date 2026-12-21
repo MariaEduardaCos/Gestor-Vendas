@@ -10,6 +10,8 @@ export interface SessionPayload {
   operacao_id: string;
   operador_id: string;
   operador_nome: string;
+  /** Versão da sessão do operador; token antigo é recusado após logout/troca de PIN. */
+  sv?: number;
   iat: number;
   exp: number;
 }
@@ -17,13 +19,14 @@ export interface SessionPayload {
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
 
 export function createSessionToken(
-  data: { operacao_id: string; operador_id: string; operador_nome: string },
+  data: { operacao_id: string; operador_id: string; operador_nome: string; sessao_versao?: number },
   secret = segredoSessao()
 ): string {
   const payload: SessionPayload = {
     operacao_id: data.operacao_id,
     operador_id: data.operador_id,
     operador_nome: data.operador_nome,
+    sv: data.sessao_versao ?? 0,
     iat: Date.now(),
     exp: Date.now() + SESSION_TTL_MS
   };
@@ -87,15 +90,6 @@ const sessionPluginCallback: FastifyPluginAsync = async (fastify) => {
       token = authHeader.slice(7).trim();
     } else if (typeof request.headers['x-session-token'] === 'string') {
       token = request.headers['x-session-token'].trim();
-    } else if (typeof request.headers.cookie === 'string') {
-      const cookies = request.headers.cookie.split(';');
-      for (const cookie of cookies) {
-        const [k, v] = cookie.trim().split('=');
-        if ((k === 'session_token' || k === 'token') && v) {
-          token = decodeURIComponent(v);
-          break;
-        }
-      }
     }
 
     if (!token) {
@@ -115,9 +109,9 @@ const sessionPluginCallback: FastifyPluginAsync = async (fastify) => {
     // naquela operação (ex.: banco recriado, operador desativado), senão a sessão é recusada.
     const operador = await fastify.prisma.operador.findFirst({
       where: { id: payload.operador_id, operacao_id: payload.operacao_id, ativo: true },
-      select: { id: true }
+      select: { id: true, sessao_versao: true }
     });
-    if (!operador) {
+    if (!operador || (payload.sv ?? 0) !== operador.sessao_versao) {
       return reply.status(401).type('application/problem+json').send(
         createProblemDetails(401, 'UNAUTHORIZED', 'Não Autorizado', 'Sessão encerrada. Entre novamente.')
       );

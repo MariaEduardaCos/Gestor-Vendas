@@ -11,7 +11,7 @@ type Filtro = 'chegar' | 'conferidos' | 'todos';
 export function PedidosPage() {
   const acoes = useAcoes();
   const [filtro, setFiltro] = useState<Filtro>('chegar');
-  const { dados, carregando, erro } = useApiGet<CompraListagem[]>('/compras-marca');
+  const { dados, carregando, erro , recarregar } = useApiGet<CompraListagem[]>('/compras-marca');
   const [espelhoDe, setEspelhoDe] = useState<CompraListagem | null>(null);
 
   const lista = (dados ?? []).filter((p) =>
@@ -42,7 +42,7 @@ export function PedidosPage() {
         />
       </div>
       <Cartao>
-        <EstadoCarregamento carregando={carregando} erro={erro} vazio={lista.length === 0} mensagemVazio="Nenhum pedido nesta situação.">
+        <EstadoCarregamento aoTentarNovamente={recarregar} carregando={carregando} erro={erro} vazio={lista.length === 0} mensagemVazio="Nenhum pedido nesta situação.">
           <Tabela
             linhas={lista}
             chave={(p) => p.id}

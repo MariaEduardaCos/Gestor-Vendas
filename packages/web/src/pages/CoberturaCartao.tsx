@@ -59,7 +59,7 @@ export function CoberturaCartao() {
   const [copiado, setCopiado] = useState<string | null>(null);
 
   const caixaCentavos = Math.round((Number(caixaTexto.replace(/\./g, '').replace(',', '.')) || 0) * 100);
-  const { dados: c, erro } = useApiGet<Cobertura>(
+  const { dados: c, erro, recarregar } = useApiGet<Cobertura>(
     `/financeiro/cobertura?janela=${janela}&caixa_centavos=${caixaCentavos}&incluir_vencidos=${incluirVencidos}`
   );
 
@@ -107,7 +107,7 @@ export function CoberturaCartao() {
         />
       </div>
 
-      {erro && <p className="p-3 rounded-md bg-status-alert-bg text-status-alert">{erro}</p>}
+      {erro && (<div className="p-3 rounded-md bg-status-alert-bg text-status-alert"><p>{erro}</p><button type="button" onClick={recarregar} className="mt-2 min-h-touch-target px-4 rounded-md border border-current font-medium">Tentar de novo</button></div>)}
       {!c && !erro && <p className="text-ink-muted">Calculando…</p>}
 
       {c && (

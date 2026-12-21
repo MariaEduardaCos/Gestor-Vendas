@@ -21,7 +21,7 @@ describe('Busca por código de barras e código da revista; produtos fora do cic
   const auth = (t: string) => ({ authorization: `Bearer ${t}` });
   const get = (url: string, t = tokenA) => app.inject({ method: 'GET', url, headers: auth(t) });
   const carregarCatalogo = (id: string, ciclo: string, itens: unknown[], t = tokenA) =>
-    app.inject({ method: 'POST', url: `/api/marcas/${id}/catalogo`, headers: auth(t), payload: { ciclo, itens } });
+    app.inject({ method: 'POST', url: `/api/marcas/${id}/catalogo`, headers: auth(t), payload: { ciclo, itens, compartilhar: true } });
 
   beforeAll(async () => {
     await prisma.operacao.createMany({ data: [{ id: operacaoA, nome: 'Op Código A' }, { id: operacaoB, nome: 'Op Código B' }] });
