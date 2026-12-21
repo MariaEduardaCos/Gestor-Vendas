@@ -232,6 +232,37 @@ export function BoletosCartao() {
       {aviso && !erro && <p role="status" className="mb-3 text-meta text-ink-secondary">{aviso}</p>}
       {erroCarga && <p className="mb-3 p-3 rounded-md bg-status-alert-bg text-status-alert">{erroCarga}</p>}
 
+      {(dados?.pedidos_sem_boleto.length ?? 0) > 0 && (
+        <div className="mb-3 p-3 rounded-md bg-status-waiting-bg text-status-waiting text-body-md">
+          <p className="font-semibold">
+            {dados!.pedidos_sem_boleto.length} pedido(s) conferido(s) ainda sem boleto/fatura:{' '}
+            {dados!.pedidos_sem_boleto.map((p) => `${p.marca_nome ?? 'marca'}${p.numero_pedido ? ` nº ${p.numero_pedido}` : ''}`).join(', ')}.
+          </p>
+          <p className="mt-1">
+            Sem registrar, esse valor <strong>não entra</strong> nos boletos a pagar nem na cobertura acima — a tela pode
+            dizer que cobre faltando esse pagamento. Registre o boleto ou a fatura manual desse pedido para ele entrar na
+            cobertura:
+          </p>
+          <div className="flex flex-wrap gap-2 mt-2">
+            {dados!.pedidos_sem_boleto.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="min-h-[44px] px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong"
+                onClick={() => {
+                  setErro(null);
+                  setCompraId(p.id);
+                  setDescricao(`Pedido ${p.marca_nome ?? 'da marca'}${p.numero_pedido ? ` nº ${p.numero_pedido}` : ''}`);
+                  setAberto(true);
+                }}
+              >
+                Registrar boleto/fatura{p.marca_nome ? ` da ${p.marca_nome}` : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {aberto && (
         <form onSubmit={salvar} className="mb-5 p-4 rounded-md bg-surface-sunken border border-border-hairline grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Ler o código: a câmera preenche valor, vencimento e linha digitável */}
@@ -335,13 +366,6 @@ export function BoletosCartao() {
             </button>
           </div>
         </form>
-      )}
-
-      {(dados?.pedidos_sem_boleto.length ?? 0) > 0 && (
-        <p className="mb-3 p-3 rounded-md bg-status-waiting-bg text-status-waiting text-meta">
-          {dados!.pedidos_sem_boleto.length} pedido(s) conferido(s) ainda sem boleto:{' '}
-          {dados!.pedidos_sem_boleto.map((p) => `${p.marca_nome ?? 'marca'}${p.numero_pedido ? ` nº ${p.numero_pedido}` : ''}`).join(', ')}.
-        </p>
       )}
 
       {carregando && !dados ? (

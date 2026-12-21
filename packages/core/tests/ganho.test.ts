@@ -66,6 +66,11 @@ describe('ganho realizado (issue #10)', () => {
       { valor_total: 5000, total_pago: 5000, itens: [item({ preco_unitario_centavos: 5000, custo_unitario_centavos: null, origem_custo: 'DESCONHECIDO' })] }
     ]);
     expect(r).toMatchObject({
+      // Decomposição: recebido calculado 300 = custo realizado 195 + ganho 105
+      recebido_calculado_centavos: 30000,
+      custo_realizado_centavos: 19500,
+      custo_realizado_estimado_centavos: 13000,
+      origens_custo: expect.arrayContaining(['INFORMADO_MANUAL', 'ESTIMADO_PERCENTUAL']),
       vendido_centavos: 45000,
       recebido_centavos: 35000,
       a_receber_centavos: 10000,
@@ -76,5 +81,29 @@ describe('ganho realizado (issue #10)', () => {
       contas_sem_custo: 1,
       valor_sem_custo_centavos: 5000
     });
+  });
+});
+
+describe('decomposição do recebido (feedback 21/12/2026: "recebi mais de 800, ganho só 200 e poucos")', () => {
+  it('recebido 870,06 com custo estimado 609,03: ganho 261,03 e a soma fecha', () => {
+    const g = calcularGanhoConta({
+      valor_total: 87006,
+      total_pago: 87006,
+      itens: [item({ preco_unitario_centavos: 87006, custo_unitario_centavos: 60903, origem_custo: 'ESTIMADO_PERCENTUAL' })]
+    });
+    expect(g).toMatchObject({
+      calculado: true,
+      estimativa: true,
+      recebido_centavos: 87006,
+      custo_realizado_centavos: 60903,
+      ganho_realizado_centavos: 26103,
+      origens_custo: ['ESTIMADO_PERCENTUAL']
+    });
+    if (g.calculado) expect(g.custo_realizado_centavos + g.ganho_realizado_centavos).toBe(g.recebido_centavos);
+  });
+
+  it('pagamento parcial: custo realizado acompanha a fração recebida e a soma fecha', () => {
+    const g = calcularGanhoConta({ valor_total: 20000, total_pago: 5000, itens: [item({})] });
+    expect(g).toMatchObject({ calculado: true, custo_realizado_centavos: 3250, ganho_realizado_centavos: 1750, origens_custo: ['INFORMADO_MANUAL'] });
   });
 });
