@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useApiGet, apiFetch, formatarReais, formatarData } from '../lib/api';
 import { useSessao } from '../app/SessaoContext';
@@ -11,6 +12,7 @@ import type { CompraListagem } from '../types/gestao';
 type Filtro = 'chegar' | 'conferidos' | 'todos';
 
 export function PedidosPage() {
+  const navigate = useNavigate();
   const acoes = useAcoes();
   const [filtro, setFiltro] = useState<Filtro>('chegar');
   const { dados, carregando, erro , recarregar } = useApiGet<CompraListagem[]>('/compras-marca');
@@ -94,6 +96,7 @@ export function PedidosPage() {
         descricao="Junte as encomendas das clientes com a pronta-entrega e confira a caixa quando chegar."
         acoes={
           <>
+            <Botao variante="secundario" onClick={() => navigate('/pedidos/importar-nfe')}>Importar NF-e (XML)</Botao>
             <Botao variante="secundario" onClick={() => acoes.conferirCaixa()}>Conferir caixa</Botao>
             <Botao onClick={acoes.novoPedidoMarca}>+ Novo pedido</Botao>
           </>

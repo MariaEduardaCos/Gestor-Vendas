@@ -32,10 +32,9 @@ export async function abrirConferenciaDoPedido(page: Page, numeroPedido: string)
   await page.getByRole('button', { name: 'Conferir caixa' }).first().click();
   await expect(page.getByRole('heading', { name: 'Conferir caixa da marca' })).toBeVisible();
 
-  const seletorPedido = page.locator('select').filter({ hasText: numeroPedido });
-  if (await seletorPedido.isVisible().catch(() => false)) {
-    const opcao = seletorPedido.locator('option', { hasText: `(Ped: ${numeroPedido})` });
-    await seletorPedido.selectOption((await opcao.getAttribute('value')) ?? '');
+  const botaoTrocar = page.getByRole('button', { name: new RegExp(`#${numeroPedido}`) });
+  if (await botaoTrocar.isVisible().catch(() => false)) {
+    await botaoTrocar.click();
   }
   await expect(page.getByText(`Ped: #${numeroPedido}`, { exact: true })).toBeVisible();
 }

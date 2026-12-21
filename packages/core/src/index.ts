@@ -24,3 +24,4 @@ export * from './domain/modelo-mensagem.js';
 export * from './domain/cobertura.js';
 export * from './domain/ganho.js';
 export * from './domain/recibo.js';
+export * from './domain/nfe.js';

@@ -30,6 +30,7 @@ import { validadesRoutes } from './routes/validades.js';
 import { financeiroRoutes } from './routes/financeiro.js';
 import { recibosRoutes } from './routes/recibos.js';
 import { modelosMensagemRoutes } from './routes/modelos-mensagem.js';
+import { nfeRoutes } from './routes/nfe.js';
 import type { Buscador } from './services/consulta-online.js';
 
 export interface BuildAppOptions {
@@ -98,6 +99,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(financeiroRoutes);
   app.register(recibosRoutes);
   app.register(modelosMensagemRoutes);
+  app.register(nfeRoutes);
 
   // Global Error Handler conforme RFC 7807
   app.setErrorHandler((error: FastifyError | Error, request, reply) => {

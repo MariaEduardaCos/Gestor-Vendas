@@ -5,8 +5,37 @@ import { useSessao } from '../../app/SessaoContext';
 import { formatarData } from '../../lib/api';
 import { VisorLeituraHibrido } from '../../components/VisorLeituraHibrido';
 import { PainelPareamentoDesktop } from '../../components/PainelPareamentoDesktop';
-import type { CompraConferenciaDTO, ItemConferenciaDTO } from '../../components/ConferenciaCaixaModal';
 import { Badge } from '../../components/ui/badge';
+
+export interface ItemConferenciaDTO {
+  item_compra_id: string;
+  produto_id: string;
+  produto_nome: string;
+  variante: string | null;
+  codigo_barras: string | null;
+  destinacao: 'CLIENTE' | 'PRONTA_ENTREGA';
+  cliente_id: string | null;
+  cliente_nome: string | null;
+  encomenda_id: string | null;
+  item_conta_id: string | null;
+  quantidade_pedida: number;
+  quantidade_recebida: number;
+  quantidade_cancelada_falta?: number;
+  quantidade_pendente: number;
+}
+
+export interface CompraConferenciaDTO {
+  compra_id: string;
+  marca_id: string;
+  marca_nome: string;
+  numero_pedido: string | null;
+  status: string;
+  data_pedido: string;
+  total_itens_pedidos: number;
+  total_itens_recebidos: number;
+  total_itens_cancelados_falta?: number;
+  itens: ItemConferenciaDTO[];
+}
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import {
@@ -279,26 +308,32 @@ export function ConferenciaCaixaPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-display font-bold text-ink-primary">
-              {dados
-                ? `Caixa ${dados.marca_nome}${dados.numero_pedido ? ` · #${dados.numero_pedido}` : ''}`
-                : 'Conferência de Caixa'}
+              Conferir caixa da marca
             </h1>
             {dados && (
-              <Badge variant={caixaConcluida ? 'available' : 'default'}>
-                {caixaConcluida ? 'Totalmente conferida' : 'Em conferência'}
-              </Badge>
+              <>
+                <span className="text-title-md font-semibold text-ink-secondary">{dados.marca_nome}</span>
+                {dados.numero_pedido && (
+                  <span className="text-meta bg-surface-sunken px-2.5 py-0.5 rounded text-ink-secondary font-medium">
+                    Ped: #{dados.numero_pedido}
+                  </span>
+                )}
+                <Badge variant={caixaConcluida ? 'available' : 'default'}>
+                  {caixaConcluida ? 'Totalmente conferida' : 'Em conferência'}
+                </Badge>
+              </>
             )}
           </div>
 
           {dados && (
             <div className="flex items-center gap-3">
               <div className="text-right">
-                <p className="text-meta text-ink-muted">Progresso físico</p>
-                <p className="text-label-strong tabular-nums text-ink-primary">
-                  {totalConcluidos} de {totalPedidos} itens ({porcentagem}%)
+                <p className="text-meta text-ink-secondary tabular-nums">
+                  Progresso da Caixa: <strong className="text-ink-primary">{totalConcluidos}</strong> de{' '}
+                  <strong className="text-ink-primary">{totalPedidos}</strong> itens ({porcentagem}%)
                 </p>
               </div>
-              <div className="w-36 h-3 rounded-full bg-surface-sunken border border-border-hairline overflow-hidden">
+              <div className="w-36 h-3 rounded-full bg-surface-sunken border border-border-hairline overflow-hidden shrink-0">
                 <div
                   className={`h-full transition-all duration-300 ${caixaConcluida ? 'bg-status-available' : 'bg-brand-primary'}`}
                   style={{ width: `${porcentagem}%` }}
@@ -546,28 +581,45 @@ export function ConferenciaCaixaPage() {
                 <CardDescription>Bipe pelo celular pareado, leitor USB ou câmera deste aparelho.</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      ['USB', 'USB / Digitar', Barcode],
-                      ['CELULAR', 'Celular QR', Smartphone],
-                      ['CAMERA', 'Câmera', Camera]
-                    ] as const
-                  ).map(([id, label, Icon]) => (
+                <div className="flex flex-col gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
-                      key={id}
                       type="button"
-                      onClick={() => setModoLeitura(id)}
-                      className={`min-h-[44px] px-2 py-2 rounded-md border text-meta font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                        modoLeitura === id
-                          ? 'bg-brand-subtle border-brand-primary text-brand-primary'
-                          : 'bg-surface-raised border-border-strong text-ink-secondary hover:bg-surface-sunken'
+                      onClick={() => setModoLeitura((atual) => (atual === 'CAMERA' ? 'USB' : 'CAMERA'))}
+                      className={`min-h-[44px] px-3 py-2 rounded-md border text-meta font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        modoLeitura === 'CAMERA'
+                          ? 'bg-surface-sunken border-border-strong text-ink-primary'
+                          : 'bg-brand-primary border-brand-primary text-ink-inverse hover:bg-brand-hover'
                       }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{label}</span>
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span>{modoLeitura === 'CAMERA' ? 'Ocultar Câmera' : 'Abrir câmera para bipar a caixa'}</span>
                     </button>
-                  ))}
+
+                    <button
+                      type="button"
+                      onClick={() => setModoLeitura((atual) => (atual === 'CELULAR' ? 'USB' : 'CELULAR'))}
+                      className={`min-h-[44px] px-3 py-2 rounded-md border text-meta font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        modoLeitura === 'CELULAR'
+                          ? 'bg-surface-sunken border-border-strong text-ink-primary'
+                          : 'bg-surface-raised border-brand-primary text-brand-primary hover:bg-brand-subtle'
+                      }`}
+                    >
+                      <Smartphone className="h-4 w-4 shrink-0" />
+                      <span>{modoLeitura === 'CELULAR' ? 'Parar de usar o celular' : 'Usar o celular'}</span>
+                    </button>
+                  </div>
+
+                  {modoLeitura !== 'USB' && (
+                    <button
+                      type="button"
+                      onClick={() => setModoLeitura('USB')}
+                      className="text-meta text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1.5 self-start"
+                    >
+                      <Barcode className="h-3.5 w-3.5" />
+                      <span>Usar leitor USB / digitação manual</span>
+                    </button>
+                  )}
                 </div>
 
                 {modoLeitura === 'USB' && (

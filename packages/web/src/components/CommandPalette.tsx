@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PackageCheck, Plus, Search, ShoppingBag, User, Users } from 'lucide-react';
+import { FileCode2, PackageCheck, Plus, Search, ShoppingBag, User, Users } from 'lucide-react';
 import { useSessao } from '../app/SessaoContext';
 import { useAcoes } from '../app/AcoesContext';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -78,6 +78,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           rotulo: 'Anotar encomenda de cliente',
           icone: Plus,
           executar: () => acoes.novaEncomenda()
+        },
+        {
+          id: 'importar-nfe',
+          rotulo: 'Importar NF-e da marca (XML)',
+          icone: FileCode2,
+          executar: () => navigate('/pedidos/importar-nfe')
         },
         {
           id: 'conferir-caixa',
