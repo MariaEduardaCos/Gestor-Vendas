@@ -9,6 +9,7 @@ import {
 } from '@consultorasync/core';
 import { imagemSegura } from './consulta-online.js';
 import { produtoParaDTO } from './produto-dto.js';
+import { ErroCodigoProduto, normalizarCodigoProduto, registrarCodigo, sincronizarCodigosDoEspelho } from './produto-codigos.js';
 
 /**
  * Catálogo virtual: a revendedora navega pelo catálogo da campanha das marcas que revende
@@ -36,6 +37,7 @@ interface ProdutoCandidato {
   variante: string | null;
   codigoBarras: string | null;
   codigoRevista: string | null;
+  codigos: Array<{ tipo: 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO'; valor: string }>;
 }
 
 export class ReferenciaNaoEncontrada extends Error {
@@ -107,10 +109,13 @@ async function produtosCandidatos(
       OR: [
         ...(barras.length ? [{ codigo_barras: { in: barras } }] : []),
         ...(revistas.length ? [{ codigo_revista: { in: revistas } }] : []),
+        // Código aprendido na bipagem/conferência também reconhece o produto.
+        ...(barras.length ? [{ codigos: { some: { operacao_id: operacaoId, tipo: 'EAN', valor: { in: barras } } } }] : []),
+        ...(revistas.length ? [{ codigos: { some: { operacao_id: operacaoId, tipo: 'REVISTA', valor: { in: revistas } } } }] : []),
         { nome: { in: refs.map((r) => r.nome), mode: 'insensitive' as const } }
       ]
     },
-    select: { id: true, marca_id: true, nome: true, variante: true, codigo_barras: true, codigo_revista: true }
+    select: { id: true, marca_id: true, nome: true, variante: true, codigo_barras: true, codigo_revista: true, codigos: { select: { tipo: true, valor: true } } }
   });
   return produtos.map((p) => ({
     id: p.id,
@@ -118,7 +123,8 @@ async function produtosCandidatos(
     nome: p.nome,
     variante: p.variante,
     codigoBarras: p.codigo_barras,
-    codigoRevista: p.codigo_revista
+    codigoRevista: p.codigo_revista,
+    codigos: p.codigos as ProdutoCandidato['codigos']
   }));
 }
 
@@ -159,11 +165,24 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
   const marcas = porMarca.map((m) => ({ id: m.marca.id, nome: m.marca.nome, produtos: m.produtos }));
 
   const escolhidas = porMarca.filter((m) => m.produtos > 0 && (!opcoes.marcaId || m.marca.id === opcoes.marcaId));
-  if (escolhidas.length === 0) return { itens: [], total: 0, pagina, limite, tem_mais: false, marcas };
 
-  const busca = opcoes.q?.trim() ? filtroBusca(opcoes.q.trim()) : null;
+  // Produtos que ela já tem na conta e casam com a busca (código ou nome): a tela
+  // precisa mostrar "já está no seu estoque" em vez de "nada no catálogo" quando o
+  // código existe na conta mas não está na campanha atual do catálogo de referência.
+  const termo = opcoes.q?.trim() ?? '';
+  const seusProdutos = termo ? await buscarProdutosDaConta(db, operacaoId, termo, opcoes.marcaId) : [];
+
+  if (escolhidas.length === 0) return { itens: [], seus_produtos: seusProdutos, total: 0, pagina, limite, tem_mais: false, marcas };
+
+  const busca = termo ? filtroBusca(termo) : null;
+  // Busca por código exato procura em todos os ciclos, não só na campanha atual:
+  // código da revista de ciclo anterior continua identificando o produto.
+  const buscaPorCodigo = termo ? classificarCodigo(termo).tipo !== 'TEXTO' : false;
+  const filtroMarcas: Prisma.ProdutoReferenciaWhereInput = buscaPorCodigo
+    ? { marca_chave: { in: escolhidas.map((m) => m.marca.chave) } }
+    : { OR: escolhidas.map((m) => m.filtro) };
   const where: Prisma.ProdutoReferenciaWhereInput = {
-    AND: [{ OR: escolhidas.map((m) => m.filtro) }, ...(busca ? [busca] : [])]
+    AND: [filtroMarcas, ...(busca ? [busca] : [])]
   };
 
   const [total, refs] = await Promise.all([
@@ -202,7 +221,39 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
     };
   });
 
-  return { itens, total, pagina, limite, tem_mais: pagina * limite < total, marcas };
+  return { itens, seus_produtos: seusProdutos, total, pagina, limite, tem_mais: pagina * limite < total, marcas };
+}
+
+/** Produtos da própria conta que casam com o termo: qualquer código guardado ou o nome. */
+async function buscarProdutosDaConta(db: Db, operacaoId: string, termo: string, marcaId?: string) {
+  const c = classificarCodigo(termo);
+  const porCodigo: Prisma.ProdutoWhereInput[] =
+    c.tipo === 'BARRAS'
+      ? [
+          { codigo_barras: { in: variantesCodigoBarras(c.valor) } },
+          { codigos: { some: { operacao_id: operacaoId, tipo: 'EAN', valor: { in: variantesCodigoBarras(c.valor) } } } }
+        ]
+      : c.tipo === 'REVISTA'
+        ? [
+            { codigo_revista: c.valor },
+            { codigos: { some: { operacao_id: operacaoId, tipo: 'REVISTA', valor: c.valor } } }
+          ]
+        : [
+            { codigos: { some: { operacao_id: operacaoId, valor: { equals: c.valor, mode: 'insensitive' as const } } } },
+            { nome: { contains: c.valor, mode: 'insensitive' as const } },
+            { variante: { contains: c.valor, mode: 'insensitive' as const } }
+          ];
+  const produtos = await db.produto.findMany({
+    where: {
+      operacao_id: operacaoId,
+      ...(marcaId ? { marca_id: marcaId } : {}),
+      OR: porCodigo
+    },
+    include: { marca: true, itens_estoque: true, codigos: true },
+    orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+    take: 10
+  });
+  return produtos.map((p) => produtoParaDTO(p));
 }
 
 export interface SessaoUso {
@@ -216,7 +267,32 @@ export interface SessaoUso {
  * barras, código da revista ou nome e variante) ou cadastra um novo com foto, códigos e o preço
  * da campanha. Se a marca ainda não estiver na conta, ela é adicionada. Chamar de novo é seguro.
  */
-export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, referenciaId: string) {
+/** Guarda o código bipado no produto usado; conflito com outro produto não barra o uso. */
+async function aprenderCodigoBipado(
+  tx: Prisma.TransactionClient,
+  operacaoId: string,
+  produtoId: string,
+  codigo: { tipo: 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO'; valor: string } | null
+): Promise<boolean> {
+  if (!codigo) return false;
+  try {
+    await registrarCodigo(tx as unknown as PrismaClient, {
+      operacaoId, produtoId, tipo: codigo.tipo, valor: codigo.valor, fonte: 'VINCULO_BIPAGEM'
+    });
+    return true;
+  } catch (e) {
+    // EAN já vinculado a outro produto da operação: o uso da sugestão continua,
+    // mas o código segue apontando para o produto antigo (busca não fica ambígua).
+    if (e instanceof ErroCodigoProduto && e.status === 409) return false;
+    throw e;
+  }
+}
+
+export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, referenciaId: string, codigoBipado?: string | null) {
+  // Código que ela bipou/digitou para chegar aqui (ex.: EAN da embalagem).
+  // A referência do catálogo costuma vir sem EAN; sem guardar o código bipado,
+  // o produto entra na conta mas continua não sendo achado pela embalagem.
+  const codigoParaAprender = codigoBipado?.trim() ? normalizarCodigoProduto(null, codigoBipado) : null;
   const ref = await db.produtoReferencia.findUnique({ where: { id: referenciaId } });
   if (!ref) throw new ReferenciaNaoEncontrada();
 
@@ -232,11 +308,20 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       linhaDaReferencia(ref)
     );
     if (existente) {
+      // Enriquece com os códigos da referência que faltarem (só adiciona; o
+      // EAN aprendido na bipagem/conferência nunca é apagado aqui).
+      await sincronizarCodigosDoEspelho(
+        tx as unknown as PrismaClient,
+        sessao.operacaoId,
+        { id: existente.id, codigo_barras: ref.codigo_barras, codigo_revista: ref.codigo_revista },
+        'CATALOGO'
+      );
+      const codigoVinculado = await aprenderCodigoBipado(tx, sessao.operacaoId, existente.id, codigoParaAprender);
       const produto = await tx.produto.findFirst({
         where: { id: existente.id, operacao_id: sessao.operacaoId },
-        include: { marca: true, itens_estoque: true }
+        include: { marca: true, itens_estoque: true, codigos: true }
       });
-      return { produto: produtoParaDTO(produto!), criado: false };
+      return { produto: produtoParaDTO(produto!), criado: false, codigoVinculado };
     }
 
     const dominio = new Produto({
@@ -266,6 +351,14 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       },
       include: { marca: true, itens_estoque: true }
     });
+    await sincronizarCodigosDoEspelho(
+      tx as unknown as PrismaClient,
+      sessao.operacaoId,
+      { id: produto.id, codigo_barras: produto.codigo_barras, codigo_revista: produto.codigo_revista },
+      'CATALOGO'
+    );
+
+    const codigoVinculado = await aprenderCodigoBipado(tx, sessao.operacaoId, produto.id, codigoParaAprender);
 
     await tx.registroAuditoria.create({
       data: {
@@ -279,6 +372,8 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       }
     });
 
-    return { produto: produtoParaDTO(produto), criado: true };
+    const codigos = await tx.produtoCodigo.findMany({ where: { operacao_id: sessao.operacaoId, produto_id: produto.id } });
+    const produtoFinal = await tx.produto.findFirst({ where: { id: produto.id, operacao_id: sessao.operacaoId }, include: { marca: true, itens_estoque: true, codigos: true } });
+    return { produto: produtoParaDTO(produtoFinal ?? { ...produto, codigos }), criado: true, codigoVinculado };
   });
 }

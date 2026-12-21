@@ -32,6 +32,8 @@ model Operacao {
   parcelas_conta   ParcelaConta[]
   boletos          Boleto[]
   lotes_estoque    EstoqueLote[]
+  produto_codigos  ProdutoCodigo[]
+  modelos_mensagem ModeloMensagem[]
 
   @@map("operacoes")
 }
@@ -168,6 +170,7 @@ model ItemConta {
   conta     Conta      @relation(fields: [conta_id], references: [id], onDelete: Cascade)
   encomenda Encomenda? @relation(fields: [encomenda_id], references: [id], onDelete: SetNull)
   produto   Produto    @relation(fields: [produto_id], references: [id], onDelete: Restrict)
+  itens_compra_marca ItemCompraMarca[]
 
   @@index([operacao_id])
   @@index([conta_id])
@@ -223,6 +226,7 @@ model Produto {
   movimentacoes_estoque MovimentacaoEstoque[]
   itens_conta           ItemConta[]
   itens_compra_marca    ItemCompraMarca[]
+  codigos               ProdutoCodigo[]
 
   @@index([operacao_id])
   @@index([operacao_id, codigo_barras])
@@ -352,12 +356,16 @@ model ItemCompraMarca {
   produto   Produto     @relation(fields: [produto_id], references: [id], onDelete: Restrict)
   cliente   Cliente?    @relation(fields: [cliente_id], references: [id], onDelete: SetNull)
   encomenda Encomenda?  @relation(fields: [encomenda_id], references: [id], onDelete: SetNull)
+  // Vínculo nominal com a encomenda da cliente (issue #16): FK de verdade,
+  // não string solta. A API valida operação/cliente/produto/estado/quantidade.
+  item_conta ItemConta? @relation(fields: [item_conta_id], references: [id], onDelete: SetNull)
 
   @@index([operacao_id])
   @@index([compra_id])
   @@index([produto_id])
   @@index([cliente_id])
   @@index([encomenda_id])
+  @@index([item_conta_id])
   @@map("itens_compra_marca")
 }
 
@@ -491,6 +499,9 @@ model ConsultaCodigoOnline {
   imagem_url           String?
   fonte                String?
   consultado_em        DateTime @default(now())
+  /// Até quando um "não encontrado" guardado vale. Curto quando só a fonte aberta
+  /// respondeu ou alguma fonte configurada falhou; null = regra antiga (24 h).
+  cache_valido_ate     DateTime?
 
   @@map("consultas_codigo_online")
 }
@@ -549,4 +560,63 @@ model Boleto {
   @@index([operacao_id, status, vencimento])
   @@index([operacao_id, linha_digitavel])
   @@map("boletos")
+}
+
+/// Códigos de um produto da operação (issues #17/#18): o mesmo produto pode ter
+/// EAN da embalagem, código da revista, SKU da marca e código interno, e pode
+/// ganhar códigos novos com o uso (vínculo aprendido ao bipar/conferir).
+/// `Produto.codigo_barras`/`codigo_revista` continuam como espelho do código
+/// principal de cada tipo, para as telas e buscas antigas.
+///
+/// Unicidade: EAN e código interno são únicos na operação (via `chave_unica`);
+/// código da revista e SKU da marca se repetem entre marcas, então não entram
+/// na chave única — a busca por eles pode devolver mais de um produto, como hoje.
+model ProdutoCodigo {
+  id          String   @id
+  operacao_id String
+  produto_id  String
+  tipo        String   // "EAN" | "REVISTA" | "SKU_MARCA" | "INTERNO"
+  /// Valor normalizado (EAN/revista: só números; SKU/interno: maiúsculas, sem espaços nas pontas)
+  valor       String
+  /// "tipo:valor" só para EAN/INTERNO (único na operação); null nos demais e em
+  /// duplicidades antigas vindas do backfill, que a busca continua listando.
+  chave_unica String?
+  /// De onde veio: "CADASTRO" | "CATALOGO" | "VINCULO_BIPAGEM" | "CONFERENCIA_CAIXA" | "BACKFILL"
+  fonte       String   @default("CADASTRO")
+  criado_em   DateTime @default(now())
+
+  operacao Operacao @relation(fields: [operacao_id], references: [id], onDelete: Cascade)
+  produto  Produto  @relation(fields: [produto_id], references: [id], onDelete: Cascade)
+
+  @@unique([operacao_id, chave_unica])
+  @@unique([operacao_id, produto_id, tipo, valor])
+  @@index([operacao_id, tipo, valor])
+  @@index([operacao_id, produto_id])
+  @@map("produto_codigos")
+}
+
+/// Modelo de mensagem de WhatsApp da operação. Os padrões do sistema nascem
+/// semeados na primeira leitura (chave preenchida, ex.: "cobranca-vencida");
+/// editar grava a versão da revendedora na mesma linha e "restaurar padrão"
+/// volta ao texto do core. Modelo criado por ela tem chave nula e pode ser
+/// excluído; padrão não se exclui. Nada aqui envia mensagem: o app só abre
+/// a conversa do WhatsApp com o texto pronto, quem envia é ela.
+model ModeloMensagem {
+  id          String   @id
+  operacao_id String
+  /// Chave do modelo padrão do sistema; nula nos modelos criados pela revendedora.
+  chave       String?
+  categoria   String   @default("GERAL") // COBRANCA_VENCIDA | LEMBRETE_VENCIMENTO | ENCOMENDA_PRONTA | CONFIRMACAO_ENCOMENDA | AGRADECIMENTO_PAGAMENTO | PRONTA_ENTREGA | GERAL
+  titulo      String
+  quando      String?
+  texto       String
+  ordem       Int      @default(0)
+  criado_em   DateTime @default(now())
+  atualizado_em DateTime @updatedAt
+
+  operacao Operacao @relation(fields: [operacao_id], references: [id], onDelete: Cascade)
+
+  @@unique([operacao_id, chave])
+  @@index([operacao_id, ordem])
+  @@map("modelos_mensagem")
 }

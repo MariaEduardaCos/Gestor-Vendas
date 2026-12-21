@@ -5,6 +5,7 @@ import { PainelPareamentoDesktop } from './PainelPareamentoDesktop';
 import { ProdutoModal } from './ProdutoModal';
 import type { ProdutoDTO } from '../types/produto';
 import { PesquisaOnline, type DadosOnline } from '../app/leitura/PesquisaOnline';
+import { VincularCodigo } from '../app/leitura/VincularCodigo';
 
 interface SugestaoCompartilhada {
   referencia_id: string;
@@ -120,10 +121,15 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
 
   const usarSugestao = async (s: SugestaoCompartilhada) => {
     try {
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
-      // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar
-      const res = await fetch(`/api/catalogo/sugestoes/${s.referencia_id}/usar`, { method: 'POST', headers });
+      // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar.
+      // O código bipado vai junto para ficar guardado no produto (a referência vem sem EAN).
+      const res = await fetch(`/api/catalogo/sugestoes/${s.referencia_id}/usar`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ codigo: codigoNaoCadastrado })
+      });
       const corpo = await res.json();
       if (!res.ok) throw new Error(corpo?.detail || 'Não foi possível cadastrar o produto.');
       setSugestao(null);
@@ -375,7 +381,7 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
       {/* Diálogo Acolhedor de Produto Não Cadastrado (FR-008) */}
       {codigoNaoCadastrado && !modalCadastroAberto && (
         <div className="fixed inset-0 z-50 bg-ink-primary/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface-raised border border-border-hairline rounded-lg max-w-sm w-full p-5 shadow-2xl flex flex-col gap-4 animate-scale-up">
+          <div className="bg-surface-raised border border-border-hairline rounded-lg max-w-sm w-full max-h-[92vh] overflow-y-auto p-5 shadow-2xl flex flex-col gap-4 animate-scale-up">
             <div className="w-12 h-12 rounded-full bg-status-reserved-bg text-status-reserved flex items-center justify-center text-2xl mx-auto">
               🏷️
             </div>
@@ -410,16 +416,24 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
               </div>
             )}
 
-            {!sugestao && (
-              <PesquisaOnline
+            <VincularCodigo
+              codigo={codigoNaoCadastrado}
+              token={sessionToken ?? null}
+              onVinculado={(produto) => {
+                setCodigoNaoCadastrado(null);
+                setSugestao(null);
+                selecionar(produto);
+              }}
+            />
+
+            <PesquisaOnline
                 codigo={codigoNaoCadastrado}
                 token={sessionToken ?? null}
                 onUsar={(dados) => {
                   setDadosOnline(dados);
                   setModalCadastroAberto(true);
                 }}
-              />
-            )}
+            />
 
             <div className="flex flex-col gap-2 pt-2">
               {sugestao && (

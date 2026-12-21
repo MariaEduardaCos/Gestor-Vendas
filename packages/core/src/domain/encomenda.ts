@@ -2,9 +2,58 @@ import { gerarUuidV7 } from '../value-objects/uuid.js';
 import { Centavos } from '../value-objects/centavos.js';
 import { DomainError, createProblemDetails } from '../errors/problem-details.js';
 
-export type StatusEntregaItem = 'AGUARDANDO_FABRICA' | 'RESERVADO_PRESENTE' | 'ENTREGUE' | 'CANCELADO';
+export type StatusEntregaItem =
+  | 'AGUARDANDO_FABRICA'
+  | 'RESERVADO_PRESENTE'
+  | 'ENTREGUE'
+  | 'CANCELADO'
+  | 'CANCELADO_FALTA_FABRICA';
 export type StatusConta = 'ABERTA' | 'PARCIALMENTE_PAGA' | 'QUITADA' | 'CANCELADA';
-export type StatusEncomenda = 'AGUARDANDO_FABRICA' | 'PARCIALMENTE_RECEBIDO' | 'RECEBIDO' | 'CANCELADO';
+/**
+ * Situação da encomenda gravada no servidor (issue #16, P0):
+ * aguardando a marca → pedido feito à marca → (parcialmente) recebido/
+ * reservado → entregue; cancelada quando não sobra unidade ativa.
+ */
+export type StatusEncomenda =
+  | 'AGUARDANDO_FABRICA'
+  | 'PEDIDO_FEITO'
+  | 'PARCIALMENTE_RECEBIDO'
+  | 'RECEBIDO'
+  | 'ENTREGUE'
+  | 'CANCELADO';
+
+/** Unidade cancelada (desistência ou falta da marca) não entra em conta, ganho nem saldo cobrável. */
+export function statusItemCancelado(status: string): boolean {
+  return status === 'CANCELADO' || status === 'CANCELADO_FALTA_FABRICA';
+}
+
+export interface QuantidadesEncomenda {
+  /** Unidades ainda esperando a marca (não chegaram). */
+  aguardando: number;
+  /** Dessas, quantas já estão incluídas em pedido aberto à marca. */
+  jaPedido: number;
+  /** Unidades em casa, separadas para a cliente. */
+  reservado: number;
+  entregue: number;
+  cancelado: number;
+}
+
+/**
+ * Deriva a situação da encomenda das quantidades por estado dos itens.
+ * O servidor grava o resultado em `encomendas.status` a cada mutação do
+ * fluxo (fechar pedido, conferência, falta, entrega, cancelamento), para
+ * API e exportação dizerem a verdade sem depender de derivação na tela.
+ */
+export function derivarStatusEncomenda(q: QuantidadesEncomenda): StatusEncomenda {
+  const ativas = q.aguardando + q.reservado + q.entregue;
+  if (ativas === 0) return 'CANCELADO';
+  if (q.entregue === ativas) return 'ENTREGUE';
+  if (q.aguardando > 0 && (q.reservado > 0 || q.entregue > 0)) return 'PARCIALMENTE_RECEBIDO';
+  if (q.aguardando === 0) return 'RECEBIDO';
+  // Só falta chegar: pedido feito quando tudo que falta já foi pedido à marca.
+  if (q.jaPedido >= q.aguardando) return 'PEDIDO_FEITO';
+  return 'AGUARDANDO_FABRICA';
+}
 export type OrigemCustoItem = 'INFORMADO_MANUAL' | 'ESTIMADO_PERCENTUAL' | 'TABELA_ORIGINAL' | 'DESCONHECIDO';
 
 export interface ItemContaProps {
@@ -207,7 +256,7 @@ export class ContaCliente {
 
     const itensIniciais = props.itens ?? [];
     const somaItens = itensIniciais
-      .filter((i) => i.statusEntrega !== 'CANCELADO')
+      .filter((i) => !statusItemCancelado(i.statusEntrega))
       .reduce((acc, cur) => acc + cur.subtotalCentavos, 0);
 
     const valorTotal = props.valorTotalCentavos !== undefined ? props.valorTotalCentavos : somaItens;
@@ -237,7 +286,7 @@ export class ContaCliente {
 
   public recalcularTotal(): void {
     this.valorTotalCentavos = this.itens
-      .filter((i) => i.statusEntrega !== 'CANCELADO')
+      .filter((i) => !statusItemCancelado(i.statusEntrega))
       .reduce((acc, cur) => acc + cur.subtotalCentavos, 0);
     this.atualizarStatus();
     this.atualizadoEm = new Date().toISOString();
@@ -245,7 +294,7 @@ export class ContaCliente {
 
   public calcularTotalSemAguardadosCentavos(): number {
     return this.itens
-      .filter((i) => i.statusEntrega !== 'AGUARDANDO_FABRICA' && i.statusEntrega !== 'CANCELADO')
+      .filter((i) => i.statusEntrega !== 'AGUARDANDO_FABRICA' && !statusItemCancelado(i.statusEntrega))
       .reduce((acc, cur) => acc + cur.subtotalCentavos, 0);
   }
 
@@ -389,13 +438,13 @@ export class Encomenda {
 
   public get quantidadeTotalItens(): number {
     return this.itens
-      .filter((i) => i.statusEntrega !== 'CANCELADO')
+      .filter((i) => !statusItemCancelado(i.statusEntrega))
       .reduce((acc, cur) => acc + cur.quantidade, 0);
   }
 
   public get valorTotalCentavos(): number {
     return this.itens
-      .filter((i) => i.statusEntrega !== 'CANCELADO')
+      .filter((i) => !statusItemCancelado(i.statusEntrega))
       .reduce((acc, cur) => acc + cur.subtotalCentavos, 0);
   }
 

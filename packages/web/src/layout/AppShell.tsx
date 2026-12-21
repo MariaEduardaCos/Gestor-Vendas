@@ -41,6 +41,7 @@ const GRUPOS: { titulo: string; itens: ItemMenu[] }[] = [
     titulo: 'Gestão',
     itens: [
       { para: '/financeiro', rotulo: 'Financeiro', icone: 'financeiro' },
+      { para: '/modelos-mensagem', rotulo: 'Modelos de mensagem', icone: 'mensagem' },
       { para: '/configuracoes', rotulo: 'Configurações', icone: 'config' }
     ]
   }

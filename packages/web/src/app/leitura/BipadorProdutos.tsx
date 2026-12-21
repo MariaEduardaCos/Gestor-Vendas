@@ -7,6 +7,7 @@ import { useSessao } from '../SessaoContext';
 import { apiFetch, formatarReais } from '../../lib/api';
 import type { ProdutoDTO } from '../../types/produto';
 import { PesquisaOnline, type DadosOnline } from './PesquisaOnline';
+import { VincularCodigo } from './VincularCodigo';
 
 interface Sugestao {
   referencia_id: string;
@@ -49,6 +50,7 @@ export function BipadorProdutos({ produtos, onProduto, onProdutoCadastrado }: Pr
   const [sugestao, setSugestao] = useState<Sugestao | null>(null);
   const [escolhas, setEscolhas] = useState<ProdutoDTO[]>([]);
   const [dadosOnline, setDadosOnline] = useState<DadosOnline | null>(null);
+  const [ultimoVinculo, setUltimoVinculo] = useState<{ produtoId: string; codigoId: string; nome: string; codigo: string } | null>(null);
 
   const aceitar = (produto: ProdutoDTO) => {
     setEscolhas([]);
@@ -108,7 +110,11 @@ export function BipadorProdutos({ produtos, onProduto, onProdutoCadastrado }: Pr
   const usarSugestao = async (s: Sugestao) => {
     try {
       // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar
-      const produto = await apiFetch<ProdutoDTO>(`/catalogo/sugestoes/${s.referencia_id}/usar`, token, { method: 'POST' });
+      const produto = await apiFetch<ProdutoDTO>(`/catalogo/sugestoes/${s.referencia_id}/usar`, token, {
+        method: 'POST',
+        // Sem enviar o código bipado, ele não ficava guardado no produto.
+        body: JSON.stringify({ codigo: codigoDesconhecido })
+      });
       setSugestao(null);
       setCodigoDesconhecido(null);
       setMensagem({ texto: `Cadastrado: ${produto.nome}`, tom: 'ok' });
@@ -187,6 +193,23 @@ export function BipadorProdutos({ produtos, onProduto, onProdutoCadastrado }: Pr
           }`}
         >
           <span>{mensagem.texto}</span>
+          {ultimoVinculo && !codigoDesconhecido && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await apiFetch(`/produtos/${ultimoVinculo.produtoId}/codigos/${ultimoVinculo.codigoId}`, token, { method: 'DELETE' });
+                  setMensagem({ texto: `Vínculo do código ${ultimoVinculo.codigo} com ${ultimoVinculo.nome} desfeito.`, tom: 'alerta' });
+                  setUltimoVinculo(null);
+                } catch (e) {
+                  setMensagem({ texto: (e as Error).message, tom: 'alerta' });
+                }
+              }}
+              className="font-semibold underline min-h-[36px]"
+            >
+              Desfazer vínculo
+            </button>
+          )}
           {codigoDesconhecido && (
             <button type="button" onClick={() => setCadastrando(true)} className="font-semibold underline min-h-[36px]">
               Cadastrar produto
@@ -194,7 +217,18 @@ export function BipadorProdutos({ produtos, onProduto, onProdutoCadastrado }: Pr
           )}
         </div>
       )}
-      {codigoDesconhecido && !sugestao && (
+      {codigoDesconhecido && (
+        <VincularCodigo
+          codigo={codigoDesconhecido}
+          token={token}
+          produtosLocais={produtos}
+          onVinculado={(produto, vinculo) => {
+            setUltimoVinculo({ ...vinculo, codigo: codigoDesconhecido });
+            aceitar(produto);
+          }}
+        />
+      )}
+      {codigoDesconhecido && (
         <PesquisaOnline
           codigo={codigoDesconhecido}
           token={token}

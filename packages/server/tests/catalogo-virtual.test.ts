@@ -170,6 +170,59 @@ describe('Catálogo virtual: sugestões das marcas da conta e produto criado só
     expect(res.json().marca_id).toBe(marca.id);
   });
 
+  it('buscar código de produto que já está na conta mostra em seus_produtos, mesmo fora da campanha atual', async () => {
+    // Cenário do print da Maria: produto com cód. 77147 já no estoque dela,
+    // mas fora do catálogo da campanha atual — a busca dizia "nada no catálogo".
+    const manual = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/produtos',
+        headers: auth(tokenA),
+        payload: { marca_id: marcaPrincipalId, nome: 'Tônico Facial Probióticos Botik', codigo_revista: '77147', preco_venda_centavos: 8990 }
+      })
+    ).json();
+    expect(manual.codigo_revista).toBe('77147');
+
+    const corpo = (await sugestoes(tokenA, '?q=77147')).json();
+    expect(corpo.itens).toEqual([]);
+    expect(corpo.seus_produtos).toHaveLength(1);
+    expect(corpo.seus_produtos[0]).toMatchObject({ id: manual.id, nome: 'Tônico Facial Probióticos Botik', codigo_revista: '77147' });
+
+    // Outra conta não vê o produto dela.
+    const daOutra = (await sugestoes(tokenB, '?q=77147')).json();
+    expect(daOutra.seus_produtos ?? []).toEqual([]);
+  });
+
+  it('buscar código exato encontra referência de ciclo anterior, fora da campanha atual', async () => {
+    await prisma.produtoReferencia.create({
+      data: {
+        id: gerarUuidV7(), marca_chave: PRINCIPAL.chave, marca_nome: PRINCIPAL.nome,
+        chave: 'nome:produto ciclo velho|', nome: 'Produto Ciclo Velho', codigo_revista: '77148',
+        preco_sugerido_centavos: 4990, ciclo: 'Ciclo A', origem: 'OFICIAL', posicao: 9,
+        atualizado_em: new Date('2026-01-01T00:00:00Z')
+      }
+    });
+    // Na vitrine (sem busca) ele não aparece; buscando o código, aparece.
+    expect(nomes((await sugestoes(tokenA)).json())).not.toContain('Produto Ciclo Velho');
+    expect(nomes((await sugestoes(tokenA, '?q=77148')).json())).toEqual(['Produto Ciclo Velho']);
+  });
+
+  it('criar manualmente com o código buscado guarda o código e a busca seguinte encontra', async () => {
+    const criado = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/produtos',
+        headers: auth(tokenA),
+        payload: { marca_id: marcaPrincipalId, nome: 'Produto Manual Código', codigo_revista: '77149', preco_venda_centavos: 5990 }
+      })
+    ).json();
+    expect(criado.codigo_revista).toBe('77149');
+    expect(criado.codigos).toEqual(expect.arrayContaining([expect.objectContaining({ tipo: 'REVISTA', valor: '77149' })]));
+
+    const corpo = (await sugestoes(tokenA, '?q=77149')).json();
+    expect(corpo.seus_produtos.map((p: { id: string }) => p.id)).toEqual([criado.id]);
+  });
+
   it('cada conta tem o seu produto; item inexistente dá 404', async () => {
     const id = await refId('Perfume Azul');
     const daA = await prisma.produto.findFirstOrThrow({ where: { operacao_id: operacaoA, codigo_revista: '11111' } });

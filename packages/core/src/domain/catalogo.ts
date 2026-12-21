@@ -13,7 +13,7 @@
  *   mas ficam com o ciclo antigo e aparecem como "fora do ciclo atual".
  */
 
-import { classificarCodigo, variantesCodigoBarras } from './codigo-produto.js';
+import { classificarCodigo, variantesCodigoBarras, type CodigoDoProduto } from './codigo-produto.js';
 
 export interface LinhaCatalogo {
   codigoBarras: string | null;
@@ -38,6 +38,8 @@ export interface ProdutoCatalogoExistente {
   variante: string | null;
   codigoBarras: string | null;
   codigoRevista?: string | null;
+  /** Códigos adicionais conhecidos (ex.: EAN aprendido na bipagem/conferência). */
+  codigos?: CodigoDoProduto[];
   precoVendaCentavos: number;
 }
 
@@ -158,8 +160,11 @@ export function planejarImportacaoCatalogo(existentes: ProdutoCatalogoExistente[
   const porRevista = new Map<string, ProdutoCatalogoExistente>();
   const porNome = new Map<string, ProdutoCatalogoExistente>();
   for (const p of existentes) {
-    if (p.codigoBarras) porCodigo.set(p.codigoBarras, p);
-    if (p.codigoRevista) porRevista.set(p.codigoRevista, p);
+    // Espelho + códigos aprendidos: recarga reconhece o produto por qualquer um deles.
+    const eans = [p.codigoBarras, ...(p.codigos ?? []).filter((k) => k.tipo === 'EAN').map((k) => k.valor)];
+    for (const ean of eans) if (ean) for (const forma of variantesCodigoBarras(ean)) if (!porCodigo.has(forma)) porCodigo.set(forma, p);
+    const revistas = [p.codigoRevista, ...(p.codigos ?? []).filter((k) => k.tipo === 'REVISTA').map((k) => k.valor)];
+    for (const revista of revistas) if (revista && !porRevista.has(revista)) porRevista.set(revista, p);
     porNome.set(chaveNome(p.nome, p.variante), p);
   }
 
@@ -183,9 +188,28 @@ export function planejarImportacaoCatalogo(existentes: ProdutoCatalogoExistente[
   });
 }
 
-/** Chave estável do produto no catálogo compartilhado: o código, ou nome|variante normalizados. */
-export function chaveProdutoCatalogo(linha: Pick<LinhaCatalogo, 'codigoBarras' | 'nome' | 'variante'>): string {
+/**
+ * Chave estável do produto no catálogo compartilhado. Nunca deriva só do EAN
+ * quando há código da revista: se uma carga futura trouxer o EAN de um item
+ * que já existia, ele enriquece a mesma referência em vez de duplicá-la.
+ * Ordem: código da revista, nome|variante, e só então o código de barras.
+ */
+export function chaveProdutoCatalogo(linha: Pick<LinhaCatalogo, 'codigoBarras' | 'codigoRevista' | 'nome' | 'variante'>): string {
+  if (linha.codigoRevista) return `rev:${linha.codigoRevista}`;
+  if (linha.nome?.trim()) return `nome:${chaveNome(linha.nome, linha.variante)}`;
   return linha.codigoBarras ? `cod:${linha.codigoBarras}` : `nome:${chaveNome(linha.nome, linha.variante)}`;
+}
+
+/**
+ * Todas as chaves que uma linha pode ter tido em cargas anteriores (identidade
+ * antiga derivada do EAN inclusive), para achar a referência existente antes
+ * de criar outra. Quem procura deve tentar também codigo_revista/codigo_barras.
+ */
+export function chavesCandidatasCatalogo(linha: Pick<LinhaCatalogo, 'codigoBarras' | 'codigoRevista' | 'nome' | 'variante'>): string[] {
+  const chaves = new Set<string>([chaveProdutoCatalogo(linha), `nome:${chaveNome(linha.nome, linha.variante)}`]);
+  if (linha.codigoRevista) chaves.add(`rev:${linha.codigoRevista}`);
+  if (linha.codigoBarras) for (const forma of variantesCodigoBarras(linha.codigoBarras)) chaves.add(`cod:${forma}`);
+  return [...chaves];
 }
 
 /**
@@ -199,11 +223,15 @@ export function acharProdutoDaLinha<T extends Omit<ProdutoCatalogoExistente, 'pr
 ): T | null {
   if (linha.codigoBarras) {
     const formas = variantesCodigoBarras(linha.codigoBarras);
-    const porCodigo = existentes.find((p) => !!p.codigoBarras && formas.includes(p.codigoBarras));
+    const porCodigo = existentes.find(
+      (p) => (!!p.codigoBarras && formas.includes(p.codigoBarras)) || (p.codigos ?? []).some((k) => k.tipo === 'EAN' && formas.includes(k.valor))
+    );
     if (porCodigo) return porCodigo;
   }
   if (linha.codigoRevista) {
-    const porRevista = existentes.find((p) => p.codigoRevista === linha.codigoRevista);
+    const porRevista = existentes.find(
+      (p) => p.codigoRevista === linha.codigoRevista || (p.codigos ?? []).some((k) => k.tipo === 'REVISTA' && k.valor === linha.codigoRevista)
+    );
     if (porRevista) return porRevista;
   }
   const chave = chaveNome(linha.nome, linha.variante);

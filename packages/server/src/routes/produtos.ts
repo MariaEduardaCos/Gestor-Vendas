@@ -5,12 +5,22 @@ import {
   gerarUuidV7,
   createProblemDetails,
   classificarCodigo,
-  variantesCodigoBarras,
   digitoVerificadorValido,
   hojeNoFuso,
   type ProvenienciaCusto
 } from '@consultorasync/core';
-import { consultarCodigoOnline, consultaOnlineDisponivel, FontesIndisponiveis, imagemSegura } from '../services/consulta-online.js';
+import { consultarCodigoOnline, estadoConsultaOnline, FontesIndisponiveis, imagemSegura } from '../services/consulta-online.js';
+import {
+  ErroCodigoProduto,
+  codigoParaDTO,
+  filtroProdutoPorCodigo,
+  normalizarCodigoProduto,
+  registrarCodigo,
+  removerCodigo,
+  sincronizarCodigosDoEspelho,
+  type FonteCodigo
+} from '../services/produto-codigos.js';
+import type { PrismaClient } from '@prisma/client';
 import { infoCiclo } from '../services/produto-dto.js';
 import { lerPaginacao } from '../lib/validacao.js';
 
@@ -18,13 +28,13 @@ import { lerPaginacao } from '../lib/validacao.js';
 const LIMITE_PESQUISAS_DIA = 40;
 const pesquisasDoDia = new Map<string, { dia: string; quantidade: number }>();
 
-/** Filtro do Prisma para um código digitado: de barras (formas equivalentes) ou da revista. */
-function filtroPorCodigo(entrada: string) {
-  const c = classificarCodigo(entrada);
-  if (c.tipo === 'BARRAS') return { codigo_barras: { in: variantesCodigoBarras(c.valor) } };
-  if (c.tipo === 'REVISTA') return { codigo_revista: c.valor };
-  return null;
+/** Filtro para um código bipado/digitado: espelho ou qualquer código guardado/aprendido. */
+function filtroPorCodigo(entrada: string, operacaoId: string) {
+  return filtroProdutoPorCodigo(entrada, operacaoId);
 }
+
+const problemaCodigo = (reply: any, e: ErroCodigoProduto) =>
+  reply.status(e.status).type('application/problem+json').send(createProblemDetails(e.status, e.tipo, e.titulo, e.message));
 
 interface ProdutoBody {
   marca_id?: string | null;
@@ -137,6 +147,10 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         }
       });
 
+      // Códigos do cadastro também entram na tabela de códigos (busca/vínculo aprendido).
+      await sincronizarCodigosDoEspelho(request.tenantPrisma as unknown as PrismaClient, session.operacaoId, produto, 'CADASTRO');
+      const codigosCriado = await request.tenantPrisma.produtoCodigo.findMany({ where: { produto_id: produto.id } });
+
       // Auditoria nominal com operador e timestamp UTC (NFR-003)
       await request.tenantPrisma.registroAuditoria.create({
         data: {
@@ -159,6 +173,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         variante: produto.variante,
         codigo_barras: produto.codigo_barras,
         codigo_revista: produto.codigo_revista,
+        codigos: codigosCriado.map(codigoParaDTO),
         imagem_url: produto.imagem_url,
         ...infoCiclo(produto),
         preco_venda_centavos: produto.preco_venda_centavos,
@@ -184,7 +199,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
       const whereClause: any = {};
 
       if (codigoBarras && codigoBarras.length > 0) {
-        Object.assign(whereClause, filtroPorCodigo(codigoBarras) ?? { codigo_barras: codigoBarras });
+        Object.assign(whereClause, filtroPorCodigo(codigoBarras, request.session!.operacaoId) ?? { codigo_barras: codigoBarras });
       }
 
       if (marcaId && marcaId.length > 0) {
@@ -192,13 +207,14 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       if (termo.length > 0) {
-        const porCodigo = filtroPorCodigo(termo);
+        const porCodigo = filtroPorCodigo(termo, request.session!.operacaoId);
         const soNumeros = termo.replace(/[\s.\-/]/g, '');
         whereClause.OR = [
           { nome: { contains: termo, mode: 'insensitive' } },
           { variante: { contains: termo, mode: 'insensitive' } },
           { codigo_barras: { contains: /^\d+$/.test(soNumeros) ? soNumeros : termo } },
           { codigo_revista: { contains: /^\d+$/.test(soNumeros) ? soNumeros : termo } },
+          { codigos: { some: { operacao_id: request.session!.operacaoId, valor: { contains: termo.toUpperCase() } } } },
           { marca: { nome: { contains: termo, mode: 'insensitive' } } },
           ...(porCodigo ? [porCodigo] : [])
         ];
@@ -208,7 +224,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         where: whereClause,
         include: {
           marca: true,
-          itens_estoque: true
+          itens_estoque: true,
+          codigos: true
         },
         orderBy: [
           { nome: 'asc' },
@@ -240,6 +257,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
             variante: p.variante,
             codigo_barras: p.codigo_barras,
             codigo_revista: p.codigo_revista,
+            codigos: (p.codigos ?? []).map(codigoParaDTO),
             imagem_url: p.imagem_url,
             ...infoCiclo(p),
             preco_venda_centavos: p.preco_venda_centavos,
@@ -272,8 +290,14 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
       if (!digitoVerificadorValido(c.valor)) {
         return problema(400, 'BAD_REQUEST', 'Código com erro', 'Este código de barras parece ter um número errado. Confira e tente de novo.');
       }
-      if (!consultaOnlineDisponivel()) {
-        return problema(503, 'SERVICE_UNAVAILABLE', 'Pesquisa indisponível', 'A pesquisa online está desligada neste servidor.');
+      const estadoOnline = estadoConsultaOnline();
+      if (!estadoOnline.disponivel) {
+        return problema(
+          503,
+          'SERVICE_UNAVAILABLE',
+          'Pesquisa indisponível',
+          'A busca externa não está configurada neste servidor (faltam COSMOS_TOKEN e/ou SI5_TOKEN no Render, e a base aberta está desligada). Vincule o código a um produto já cadastrado ou cadastre à mão.'
+        );
       }
 
       const operacaoId = request.session!.operacaoId;
@@ -287,9 +311,20 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         if (!guardado && usadas >= LIMITE_PESQUISAS_DIA) {
           return problema(429, 'TOO_MANY_REQUESTS', 'Limite de pesquisas', `Você já fez ${LIMITE_PESQUISAS_DIA} pesquisas online hoje. Cadastre este produto à mão ou tente amanhã.`);
         }
-        const resultado = await consultarCodigoOnline(fastify.prisma, c.valor, { buscador: fastify.buscadorOnline });
+        const resultado = await consultarCodigoOnline(fastify.prisma, c.valor, {
+          buscador: fastify.buscadorOnline,
+          log: (mensagem, dados) => request.log.info(dados, mensagem)
+        });
         if (!resultado.do_cache) pesquisasDoDia.set(operacaoId, { dia: hoje, quantidade: usadas + 1 });
-        return reply.send({ codigo_barras: c.valor, encontrado: resultado.encontrado, do_cache: resultado.do_cache, ...(resultado.produto ?? {}) });
+        return reply.send({
+          codigo_barras: c.valor,
+          encontrado: resultado.encontrado,
+          do_cache: resultado.do_cache,
+          fontes_consultadas: resultado.fontes_consultadas,
+          busca_limitada: resultado.busca_limitada,
+          aviso: resultado.aviso,
+          ...(resultado.produto ?? {})
+        });
       } catch (e) {
         if (e instanceof FontesIndisponiveis) return problema(503, 'SERVICE_UNAVAILABLE', 'Pesquisa indisponível', e.message);
         throw e;
@@ -303,11 +338,11 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
     '/api/produtos/por-codigo/:codigo',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
-      const filtro = filtroPorCodigo(request.params.codigo || '');
+      const filtro = filtroPorCodigo(request.params.codigo || '', request.session!.operacaoId);
       if (!filtro) return reply.send([]);
       const produtos = await request.tenantPrisma.produto.findMany({
         where: filtro,
-        include: { marca: true, itens_estoque: true },
+        include: { marca: true, itens_estoque: true, codigos: true },
         orderBy: [{ nome: 'asc' }, { variante: 'asc' }],
         take: 20
       });
@@ -323,6 +358,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
             variante: p.variante,
             codigo_barras: p.codigo_barras,
             codigo_revista: p.codigo_revista,
+            codigos: (p.codigos ?? []).map(codigoParaDTO),
             imagem_url: p.imagem_url,
             ...infoCiclo(p),
             preco_venda_centavos: p.preco_venda_centavos,
@@ -350,14 +386,15 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const { codigo } = request.params;
       const codigoNormalizado = (codigo || '').trim();
-      const filtro = filtroPorCodigo(codigoNormalizado);
+      const filtro = filtroPorCodigo(codigoNormalizado, request.session!.operacaoId);
 
       const produto = filtro
         ? await request.tenantPrisma.produto.findFirst({
             where: filtro,
             include: {
               marca: true,
-              itens_estoque: true
+              itens_estoque: true,
+              codigos: true
             }
           })
         : null;
@@ -394,6 +431,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         variante: produto.variante,
         codigo_barras: produto.codigo_barras,
         codigo_revista: produto.codigo_revista,
+        codigos: (produto.codigos ?? []).map(codigoParaDTO),
         imagem_url: produto.imagem_url,
         ...infoCiclo(produto),
         preco_venda_centavos: produto.preco_venda_centavos,
@@ -408,6 +446,128 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
+  // GET /api/produtos/:id/codigos - Todos os códigos conhecidos do produto
+  fastify.get<{ Params: { id: string } }>(
+    '/api/produtos/:id/codigos',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: request.params.id }, select: { id: true } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(
+          createProblemDetails(404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.')
+        );
+      }
+      const codigos = await request.tenantPrisma.produtoCodigo.findMany({
+        where: { produto_id: produto.id },
+        orderBy: [{ criado_em: 'asc' }, { id: 'asc' }]
+      });
+      return reply.send(codigos.map(codigoParaDTO));
+    }
+  );
+
+  // POST /api/produtos/:id/codigos - "É este aqui?": vincula um código desconhecido
+  // (bipado no leitor ou na conferência da caixa) a um produto que ela já tem.
+  // Da próxima bipagem em diante o produto é achado direto por esse código.
+  fastify.post<{ Params: { id: string }; Body: { codigo?: string; tipo?: string; fonte?: string } }>(
+    '/api/produtos/:id/codigos',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const session = request.session!;
+      const fontes: FonteCodigo[] = ['VINCULO_BIPAGEM', 'CONFERENCIA_CAIXA', 'CADASTRO'];
+      const fonte = fontes.includes(request.body?.fonte as FonteCodigo) ? (request.body!.fonte as FonteCodigo) : 'VINCULO_BIPAGEM';
+      try {
+        const { tipo, valor } = normalizarCodigoProduto(request.body?.tipo, request.body?.codigo);
+        const resultado = await request.tenantPrisma.$transaction(async (tx) => {
+          const { codigo, criado } = await registrarCodigo(tx as unknown as PrismaClient, {
+            operacaoId: session.operacaoId,
+            produtoId: request.params.id,
+            tipo,
+            valor,
+            fonte
+          });
+          const produto = await tx.produto.findFirst({
+            where: { id: request.params.id, operacao_id: session.operacaoId },
+            include: { marca: true, itens_estoque: true, codigos: true }
+          });
+          if (criado) {
+            await tx.registroAuditoria.create({
+              data: {
+                id: gerarUuidV7(),
+                operacao_id: session.operacaoId,
+                operador_id: session.operadorId,
+                operador_nome: session.operadorNome,
+                acao: 'VINCULAR_CODIGO_PRODUTO',
+                detalhes: `Código ${tipo} ${valor} vinculado a "${produto!.nome}"${produto!.variante ? ` (${produto!.variante})` : ''} (${fonte}).`,
+                criado_em: new Date()
+              }
+            });
+          }
+          return { codigo, criado, produto: produto! };
+        });
+        return reply.status(resultado.criado ? 201 : 200).send({
+          codigo: codigoParaDTO(resultado.codigo),
+          criado: resultado.criado,
+          produto: {
+            id: resultado.produto.id,
+            nome: resultado.produto.nome,
+            variante: resultado.produto.variante,
+            marca_nome: resultado.produto.marca?.nome ?? null,
+            codigo_barras: resultado.produto.codigo_barras,
+            codigo_revista: resultado.produto.codigo_revista,
+            codigos: resultado.produto.codigos.map(codigoParaDTO)
+          }
+        });
+      } catch (e) {
+        if (e instanceof ErroCodigoProduto) return problemaCodigo(reply, e);
+        throw e;
+      }
+    }
+  );
+
+  // DELETE /api/produtos/:id/codigos/:codigoId - Desfaz um vínculo (não mexe em histórico financeiro)
+  fastify.delete<{ Params: { id: string; codigoId: string } }>(
+    '/api/produtos/:id/codigos/:codigoId',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const session = request.session!;
+      try {
+        const resultado = await request.tenantPrisma.$transaction(async (tx) => {
+          const removido = await removerCodigo(tx as unknown as PrismaClient, session.operacaoId, request.params.id, request.params.codigoId);
+          const produto = await tx.produto.findFirst({
+            where: { id: request.params.id, operacao_id: session.operacaoId },
+            include: { codigos: true }
+          });
+          await tx.registroAuditoria.create({
+            data: {
+              id: gerarUuidV7(),
+              operacao_id: session.operacaoId,
+              operador_id: session.operadorId,
+              operador_nome: session.operadorNome,
+              acao: 'DESVINCULAR_CODIGO_PRODUTO',
+              detalhes: `Código ${removido.tipo} ${removido.valor} desvinculado de "${produto?.nome ?? request.params.id}".`,
+              criado_em: new Date()
+            }
+          });
+          return { removido, produto };
+        });
+        return reply.send({
+          removido: codigoParaDTO(resultado.removido),
+          produto: resultado.produto
+            ? {
+                id: resultado.produto.id,
+                codigo_barras: resultado.produto.codigo_barras,
+                codigo_revista: resultado.produto.codigo_revista,
+                codigos: resultado.produto.codigos.map(codigoParaDTO)
+              }
+            : null
+        });
+      } catch (e) {
+        if (e instanceof ErroCodigoProduto) return problemaCodigo(reply, e);
+        throw e;
+      }
+    }
+  );
+
   // GET /api/produtos/:id - Obter detalhes do produto por ID
   fastify.get<{ Params: { id: string } }>(
     '/api/produtos/:id',
@@ -418,7 +578,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
       const produto = await request.tenantPrisma.produto.findUnique({
         where: { id },
         include: {
-          marca: true
+          marca: true,
+          codigos: true
         }
       });
 
@@ -447,6 +608,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         variante: produto.variante,
         codigo_barras: produto.codigo_barras,
         codigo_revista: produto.codigo_revista,
+        codigos: (produto.codigos ?? []).map(codigoParaDTO),
         imagem_url: produto.imagem_url,
         ...infoCiclo(produto),
         preco_venda_centavos: produto.preco_venda_centavos,
@@ -646,6 +808,9 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         }
       });
 
+      await sincronizarCodigosDoEspelho(request.tenantPrisma as unknown as PrismaClient, session.operacaoId, atualizado, 'CADASTRO');
+      const codigosAtualizado = await request.tenantPrisma.produtoCodigo.findMany({ where: { produto_id: atualizado.id } });
+
       // Auditoria nominal com operador e timestamp UTC
       await request.tenantPrisma.registroAuditoria.create({
         data: {
@@ -668,6 +833,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         variante: atualizado.variante,
         codigo_barras: atualizado.codigo_barras,
         codigo_revista: atualizado.codigo_revista,
+        codigos: codigosAtualizado.map(codigoParaDTO),
         imagem_url: atualizado.imagem_url,
         ...infoCiclo(atualizado),
         preco_venda_centavos: atualizado.preco_venda_centavos,

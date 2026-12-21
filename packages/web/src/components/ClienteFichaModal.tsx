@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import type { ClienteFichaDTO } from '../types/cliente';
+import type { AlvoRecibo } from '../types/recibo';
+import { ReciboModal } from './ReciboModal';
+import { BotaoMensagem } from '../app/mensagens/BotaoMensagem';
+import { valoresItens } from '../app/mensagens/modelos';
 
 interface ClienteFichaModalProps {
   clienteId: string | null;
@@ -62,6 +66,9 @@ export function ClienteFichaModal({
   const [formaPagamento, setFormaPagamento] = useState<'PIX' | 'DINHEIRO' | 'CARTAO' | 'CREDITO_CARTEIRA'>('PIX');
   const [taxaCartao, setTaxaCartao] = useState('');
   const [salvandoPagamento, setSalvandoPagamento] = useState(false);
+  // Último pagamento registrado nesta ficha: alimenta o modelo de agradecimento
+  // (valor recebido + saldo que ficou). Limpa ao fechar o aviso de sucesso.
+  const [ultimoPagamento, setUltimoPagamento] = useState<{ valorCentavos: number; saldoCentavos: number; itens: any[]; contaId?: string; pagamentoId?: string } | null>(null);
 
   // Estorno de Pagamento (Story 5.3)
   const [pagamentoParaEstornar, setPagamentoParaEstornar] = useState<{ id: string; valor: number } | null>(null);
@@ -70,6 +77,9 @@ export function ClienteFichaModal({
 
   // Resolução de Excedente (Story 5.4)
   const [resolvendoExcedenteId, setResolvendoExcedenteId] = useState<string | null>(null);
+
+  // Recibo de pagamento (imprimir/PDF/WhatsApp) e atalho logo após pagar
+  const [reciboAlvo, setReciboAlvo] = useState<AlvoRecibo | null>(null);
 
   useEffect(() => {
     if (isOpen && clienteId) {
@@ -325,7 +335,15 @@ export function ClienteFichaModal({
         const errorData = await res.json().catch(() => null);
         throw new Error(errorData?.detail || 'Erro ao registrar pagamento.');
       }
+      const dadosPagamento = await res.json().catch(() => null);
 
+      setUltimoPagamento({
+        valorCentavos,
+        saldoCentavos: Math.max(0, contaParaPagar.valor_total - contaParaPagar.total_pago - valorCentavos),
+        itens: contaParaPagar.itens ?? [],
+        contaId: contaParaPagar.id,
+        pagamentoId: dadosPagamento?.pagamento?.id
+      });
       await carregarFicha();
       setContaParaPagar(null);
       setValorPagamento('');
@@ -468,15 +486,57 @@ export function ClienteFichaModal({
 
         {/* Mensagem de Sucesso */}
         {sucesso && (
-          <div className="my-3 bg-status-available-bg border border-status-available text-status-available px-3.5 py-2.5 rounded-md text-body-md font-medium flex items-center justify-between shadow-sm">
+          <div className="my-3 bg-status-available-bg border border-status-available text-status-available px-3.5 py-2.5 rounded-md text-body-md font-medium flex items-center justify-between gap-2 shadow-sm">
             <span>✨ {sucesso}</span>
-            <button
-              type="button"
-              onClick={() => setSucesso(null)}
-              className="text-status-available font-bold text-title-md ml-2"
-            >
-              ✕
-            </button>
+            <span className="flex items-center gap-1 shrink-0">
+              {ultimoPagamento && ficha && (
+                <BotaoMensagem
+                  cliente={{ nome: ficha.nome, telefone: ficha.telefone }}
+                  valores={{
+                    valor: formatarMoeda(ultimoPagamento.valorCentavos),
+                    saldo: formatarMoeda(ultimoPagamento.saldoCentavos),
+                    itens: valoresItens(ultimoPagamento.itens)
+                  }}
+                  categoriaSugerida="AGRADECIMENTO_PAGAMENTO"
+                  rotulo="Agradecer no WhatsApp"
+                  variante="compacto"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSucesso(null);
+                  setUltimoPagamento(null);
+                }}
+                className="text-status-available font-bold text-title-md ml-2"
+              >
+                ✕
+              </button>
+            </span>
+          </div>
+        )}
+
+        {/* Atalho: recibo do pagamento que acabou de ser registrado */}
+        {ultimoPagamento?.contaId && (
+          <div className="my-3 bg-surface-sunken border border-border-hairline px-3.5 py-2.5 rounded-md flex items-center justify-between gap-2 shadow-sm">
+            <span className="text-body-md font-medium text-ink-primary">🧾 Quer mandar o recibo para a cliente?</span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setReciboAlvo({ contaId: ultimoPagamento.contaId!, pagamentoId: ultimoPagamento.pagamentoId })}
+                className="min-h-[44px] px-3.5 rounded-lg bg-brand-primary hover:bg-brand-hover text-white text-xs font-bold"
+              >
+                Gerar recibo
+              </button>
+              <button
+                type="button"
+                aria-label="Dispensar recibo"
+                onClick={() => setUltimoPagamento(null)}
+                className="w-10 h-10 flex items-center justify-center rounded-full text-ink-secondary hover:bg-surface-raised font-bold"
+              >
+                ✕
+              </button>
+            </span>
           </div>
         )}
 
@@ -587,7 +647,24 @@ export function ClienteFichaModal({
                   </div>
                 </form>
               ) : (
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
+                  <BotaoMensagem
+                    cliente={{ nome: ficha.nome, telefone: ficha.telefone }}
+                    valores={(() => {
+                      const saldo = ficha.contas.reduce((soma, c) => soma + Math.max(0, c.valor_total - c.total_pago), 0);
+                      const itensAbertos = ficha.encomendas.flatMap((e) => e.itens ?? []);
+                      return {
+                        valor: saldo > 0 ? formatarMoeda(saldo) : '',
+                        saldo: formatarMoeda(saldo),
+                        itens: valoresItens(itensAbertos)
+                      };
+                    })()}
+                    categoriaSugerida={
+                      ficha.contas.some((c) => c.valor_total - c.total_pago > 0) ? 'LEMBRETE_VENCIMENTO' : 'GERAL'
+                    }
+                    rotulo="Mensagem no WhatsApp"
+                    variante="cobrar"
+                  />
                   <button
                     type="button"
                     onClick={() => {
@@ -706,6 +783,17 @@ export function ClienteFichaModal({
                                   : 'Ver Apenas o que Já Chegou'}
                               </span>
                             </button>
+
+                            {conta.total_pago > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setReciboAlvo({ contaId: conta.id })}
+                                className="min-h-[44px] px-3.5 py-1.5 bg-surface-raised text-ink-primary border border-border-hairline hover:bg-surface-sunken rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
+                              >
+                                <span>🧾</span>
+                                <span>Recibo da conta</span>
+                              </button>
+                            )}
 
                             {pendente > 0 && (
                               <button
@@ -975,20 +1063,30 @@ export function ClienteFichaModal({
                                       </div>
 
                                       {!isEstornado && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setPagamentoParaEstornar({
-                                              id: pag.id,
-                                              valor: pag.valor_pago_centavos
-                                            });
-                                            setMotivoEstorno('');
-                                          }}
-                                          className="min-h-[44px] px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 rounded-lg border border-red-200 transition-colors font-medium flex items-center gap-1"
-                                        >
-                                          <span>↩️</span>
-                                          <span>Estornar</span>
-                                        </button>
+                                        <span className="flex items-center gap-1.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => setReciboAlvo({ contaId: conta.id, pagamentoId: pag.id })}
+                                            className="min-h-[44px] px-2.5 py-1 text-xs text-ink-primary hover:bg-surface-sunken rounded-lg border border-border-hairline transition-colors font-medium flex items-center gap-1"
+                                          >
+                                            <span>🧾</span>
+                                            <span>Recibo</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setPagamentoParaEstornar({
+                                                id: pag.id,
+                                                valor: pag.valor_pago_centavos
+                                              });
+                                              setMotivoEstorno('');
+                                            }}
+                                            className="min-h-[44px] px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 rounded-lg border border-red-200 transition-colors font-medium flex items-center gap-1"
+                                          >
+                                            <span>↩️</span>
+                                            <span>Estornar</span>
+                                          </button>
+                                        </span>
                                       )}
                                     </div>
                                   );
@@ -1061,7 +1159,11 @@ export function ClienteFichaModal({
                             {enc.status === 'RECEBIDO'
                               ? 'Recebido da marca'
                               : enc.status === 'PARCIALMENTE_RECEBIDO'
-                              ? 'Parcialmente Recebido'
+                              ? 'Chegou em parte'
+                              : enc.status === 'PEDIDO_FEITO'
+                              ? 'Pedido feito à marca'
+                              : enc.status === 'ENTREGUE'
+                              ? 'Entregue'
                               : enc.status === 'CANCELADO'
                               ? 'Cancelado'
                               : 'Aguardando a marca'}
@@ -1385,6 +1487,13 @@ export function ClienteFichaModal({
           </div>
         </div>
       )}
+
+      <ReciboModal
+        alvo={reciboAlvo}
+        onClose={() => setReciboAlvo(null)}
+        apiBaseUrl={apiBaseUrl}
+        sessionToken={sessionToken}
+      />
     </div>
   );
 }

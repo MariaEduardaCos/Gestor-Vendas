@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calcularCobertura, fimDaJanela, type BoletoCobertura, type ContaCobertura } from '../src/domain/cobertura.js';
+import { calcularCobertura, fimDaJanela, sugerirCaixa, type BoletoCobertura, type ContaCobertura } from '../src/domain/cobertura.js';
 
 const boleto = (parcial: Partial<BoletoCobertura>): BoletoCobertura => ({
   id: 'b1',
@@ -145,5 +145,27 @@ describe('cobertura (issue #9)', () => {
     expect(fimDaJanela(HOJE, 'MES')).toBe('2026-12-31');
     expect(fimDaJanela(HOJE, 7)).toBe('2026-12-27');
     expect(fimDaJanela(HOJE, 14)).toBe('2027-01-03');
+  });
+});
+
+describe('sugestão de caixa inicial (feedback 21/12/2026)', () => {
+  it('recebido líquido 866,71 menos boletos pagos 565,00 sugere 301,71', () => {
+    const s = sugerirCaixa({ recebido_liquido_centavos: 86671, boletos_pagos_centavos: 56500 });
+    expect(s).toMatchObject({ valor_centavos: 30171, diferenca_centavos: 30171, negativa: false });
+  });
+
+  it('devolução em dinheiro também sai da sugestão', () => {
+    const s = sugerirCaixa({ recebido_liquido_centavos: 86671, boletos_pagos_centavos: 56500, devolvido_centavos: 1000 });
+    expect(s.valor_centavos).toBe(29171);
+  });
+
+  it('pagou mais do que recebeu: sugere 0 e marca negativa, sem esconder a diferença', () => {
+    const s = sugerirCaixa({ recebido_liquido_centavos: 10000, boletos_pagos_centavos: 25000 });
+    expect(s).toMatchObject({ valor_centavos: 0, diferenca_centavos: -15000, negativa: true });
+  });
+
+  it('sem nenhum registro sugere 0 (não inventa caixa) e entradas inválidas viram 0', () => {
+    expect(sugerirCaixa({ recebido_liquido_centavos: 0, boletos_pagos_centavos: 0 }).valor_centavos).toBe(0);
+    expect(sugerirCaixa({ recebido_liquido_centavos: -500, boletos_pagos_centavos: Number.NaN }).valor_centavos).toBe(0);
   });
 });

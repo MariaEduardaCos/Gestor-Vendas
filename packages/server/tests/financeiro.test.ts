@@ -73,6 +73,35 @@ describe('Financeiro: cobertura e ganho realizado', () => {
         status: 'ABERTO'
       }
     });
+    // Histórico para a sugestão de caixa: recebeu líquido 866,71 e já
+    // pagou 565,00 de boleto às marcas (sugestão = 301,71).
+    await prisma.pagamentoConta.create({
+      data: {
+        id: gerarUuidV7(),
+        operacao_id: op,
+        conta_id: contaId,
+        valor_pago_centavos: 87006,
+        taxa_cartao_centavos: 335,
+        valor_liquido_centavos: 86671,
+        forma_pagamento: 'PIX',
+        status: 'CONFIRMADO',
+        operador_id: gerarUuidV7(),
+        operador_nome: 'Revendedora'
+      }
+    });
+    await prisma.boleto.create({
+      data: {
+        id: gerarUuidV7(),
+        operacao_id: op,
+        marca_id: marcaId,
+        descricao: 'Boleto já pago',
+        valor_centavos: 56500,
+        valor_pago_centavos: 56500,
+        vencimento: meioDia(dia(-5)),
+        pago_em: meioDia(dia(-5)),
+        status: 'PAGO'
+      }
+    });
     return { contaId };
   }
 
@@ -131,6 +160,37 @@ describe('Financeiro: cobertura e ganho realizado', () => {
     expect(semSessao.statusCode).toBe(401);
   });
 
+  it('cobertura sem caixa informado usa a sugestão (recebido líquido − boletos pagos), identificada como sugestão', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/financeiro/cobertura?janela=7', headers: auth(tokenA) });
+    expect(r.statusCode).toBe(200);
+    const corpo = r.json();
+    expect(corpo.caixa_origem).toBe('sugerido');
+    expect(corpo.caixa_centavos).toBe(30171);
+    expect(corpo.caixa_sugerido).toMatchObject({
+      valor_centavos: 30171,
+      recebido_liquido_centavos: 86671,
+      boletos_pagos_centavos: 56500,
+      negativa: false
+    });
+    // 301,71 de caixa sugerido + 410 previstos contra 825 a pagar.
+    expect(corpo.falta_centavos).toBe(82500 - 30171 - 41000);
+    expect(corpo.aviso).toContain('vence em 3 dias');
+    expect(corpo.aviso).not.toContain('dia(s)');
+  });
+
+  it('caixa informado por ela (inclusive zero) nunca é sobrescrito pela sugestão', async () => {
+    const r = await app.inject({
+      method: 'GET',
+      url: '/api/financeiro/cobertura?janela=7&caixa_centavos=0',
+      headers: auth(tokenA)
+    });
+    const corpo = r.json();
+    expect(corpo.caixa_origem).toBe('informado');
+    expect(corpo.caixa_centavos).toBe(0);
+    expect(corpo.caixa_sugerido.valor_centavos).toBe(30171);
+    expect(corpo.falta_centavos).toBe(82500 - 41000);
+  });
+
   it('ganho: conta de 410 com custo 260 e nada pago — realizado 0, preso 150', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/financeiro/ganho?periodo=tudo', headers: auth(tokenA) });
     expect(r.statusCode).toBe(200);
@@ -141,7 +201,10 @@ describe('Financeiro: cobertura e ganho realizado', () => {
       ganho_realizado_centavos: 0,
       ganho_preso_centavos: 15000,
       contas_calculadas: 1,
-      contas_sem_custo: 0
+      contas_sem_custo: 0,
+      recebido_calculado_centavos: 0,
+      custo_realizado_centavos: 0,
+      origens_custo: ['INFORMADO_MANUAL']
     });
     expect(corpo.contas).toHaveLength(1);
     expect(corpo.contas[0].cliente_nome).toBe('Cliente A');

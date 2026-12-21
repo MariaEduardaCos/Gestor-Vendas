@@ -7,6 +7,8 @@ import { Botao, CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Situacao, 
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { resumoItens, type ContaListagem } from '../types/gestao';
+import { BotaoMensagem } from '../app/mensagens/BotaoMensagem';
+import { valoresCobrancaConta, valoresItens } from '../app/mensagens/modelos';
 
 type Filtro = 'entregar' | 'todas';
 
@@ -73,6 +75,25 @@ export function VendasPage() {
               { titulo: 'Tipo', render: (c) => (c.encomenda_id ? 'Encomenda' : 'Pronta-entrega'), soComputador: true },
               { titulo: 'Total', alinhar: 'direita', render: (c) => formatarReais(c.valor_total) },
               { titulo: 'Entrega', render: (c) => <Situacao codigo={c.status_entrega} /> },
+              {
+                titulo: 'Mensagem',
+                render: (c) => {
+                  const separados = c.itens.filter((i) => i.status_entrega === 'RESERVADO_PRESENTE');
+                  return (
+                    <BotaoMensagem
+                      cliente={c.cliente}
+                      valores={{
+                        ...valoresCobrancaConta(c.cobranca),
+                        itens: valoresItens(separados.length ? separados : c.itens),
+                        valor: formatarReais(c.valor_total)
+                      }}
+                      categoriaSugerida={separados.length ? 'ENCOMENDA_PRONTA' : 'GERAL'}
+                      rotulo={separados.length ? 'Avisar que chegou' : 'Mensagem'}
+                      variante="compacto"
+                    />
+                  );
+                }
+              },
               {
                 titulo: 'Ação',
                 alinhar: 'direita',

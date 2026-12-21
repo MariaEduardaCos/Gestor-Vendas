@@ -4,9 +4,12 @@ import { hojeNoFuso } from '@consultorasync/core';
 import { useApiGet, formatarReais, formatarData } from '../lib/api';
 import { useAcoes } from '../app/AcoesContext';
 import { BotaoCobrar, BotaoVencimento, DescricaoVencimento } from '../app/cobranca/acoes';
+import { useSessao } from '../app/SessaoContext';
+import { ReciboModal } from '../components/ReciboModal';
 import { CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Indicador, Situacao } from '../layout/ui';
 import { DataTable } from '../components/ui/data-table';
 import type { ContaListagem } from '../types/gestao';
+import type { AlvoRecibo } from '../types/recibo';
 
 type Filtro = 'atrasadas' | 'semana' | 'abertas' | 'sem_vencimento' | 'quitadas' | 'todas';
 
@@ -18,6 +21,8 @@ function emDias(dias: number): string {
 
 export function ContasPage() {
   const acoes = useAcoes();
+  const { token } = useSessao();
+  const [reciboAlvo, setReciboAlvo] = useState<AlvoRecibo | null>(null);
   const [filtro, setFiltro] = useState<Filtro>('abertas');
   const { dados, carregando, erro , recarregar } = useApiGet<ContaListagem[]>('/vendas');
 
@@ -95,13 +100,33 @@ export function ContasPage() {
         header: 'Ações',
         enableSorting: false,
         meta: { align: 'right' },
-        cell: ({ row }) =>
-          row.original.cobranca.saldo_centavos > 0 ? (
+        cell: ({ row }) => {
+          const c = row.original;
+          if (c.total_pago <= 0 && c.cobranca.saldo_centavos <= 0) return null;
+          return (
             <span className="inline-flex gap-1 justify-end">
-              <BotaoVencimento conta={row.original} />
-              <BotaoCobrar conta={row.original} compacto />
+              {c.total_pago > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setReciboAlvo({ contaId: c.id });
+                  }}
+                  className="whitespace-nowrap px-2 min-h-[36px] rounded-md text-meta font-semibold border border-border-strong text-ink-primary hover:bg-surface-sunken"
+                  aria-label={`Gerar recibo da conta de ${c.cliente.nome}`}
+                >
+                  Recibo
+                </button>
+              )}
+              {c.cobranca.saldo_centavos > 0 && (
+                <>
+                  <BotaoVencimento conta={c} />
+                  <BotaoCobrar conta={c} compacto />
+                </>
+              )}
             </span>
-          ) : null
+          );
+        }
       }
     ],
     []
@@ -182,10 +207,24 @@ export function ContasPage() {
                   </span>
                   <Situacao codigo={c.status} />
                 </div>
-                {c.cobranca.saldo_centavos > 0 && (
+                {(c.total_pago > 0 || c.cobranca.saldo_centavos > 0) && (
                   <div className="flex flex-wrap gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
-                    <BotaoVencimento conta={c} />
-                    <BotaoCobrar conta={c} compacto />
+                    {c.total_pago > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setReciboAlvo({ contaId: c.id })}
+                        className="whitespace-nowrap px-2 min-h-[36px] rounded-md text-meta font-semibold border border-border-strong text-ink-primary hover:bg-surface-sunken"
+                        aria-label={`Gerar recibo da conta de ${c.cliente.nome}`}
+                      >
+                        Recibo
+                      </button>
+                    )}
+                    {c.cobranca.saldo_centavos > 0 && (
+                      <>
+                        <BotaoVencimento conta={c} />
+                        <BotaoCobrar conta={c} compacto />
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -193,6 +232,7 @@ export function ContasPage() {
           />
         </EstadoCarregamento>
       </Cartao>
+      <ReciboModal alvo={reciboAlvo} onClose={() => setReciboAlvo(null)} sessionToken={token ?? undefined} />
     </>
   );
 }

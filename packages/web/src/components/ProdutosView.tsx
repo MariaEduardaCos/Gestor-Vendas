@@ -22,6 +22,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
 
   // Modais
   const [produtoModalAberto, setProdutoModalAberto] = useState(false);
+  const [codigoManual, setCodigoManual] = useState('');
   const [produtoParaEditar, setProdutoParaEditar] = useState<ProdutoDTO | null>(null);
   const [marcasModalAberto, setMarcasModalAberto] = useState(false);
   const [estoqueModalAberto, setEstoqueModalAberto] = useState(false);
@@ -401,6 +402,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
       <ProdutoModal
         isOpen={produtoModalAberto}
         produtoParaEditar={produtoParaEditar}
+        codigoPrePreenchido={produtoParaEditar ? undefined : codigoManual || undefined}
         onClose={() => {
           setProdutoModalAberto(false);
           setProdutoParaEditar(null);
@@ -424,9 +426,10 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
           carregarProdutos(busca);
           setProdutoParaAdicionar(produto);
         }}
-        onCriarManual={() => {
+        onCriarManual={(termo) => {
           setNovoProdutoAberto(false);
           setProdutoParaEditar(null);
+          setCodigoManual(termo);
           setProdutoModalAberto(true);
         }}
       />

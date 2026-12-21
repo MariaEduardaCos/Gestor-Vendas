@@ -51,9 +51,11 @@ describe('Pesquisa online por código de barras e carga oficial da campanha', ()
       'cosmos.bluesoft': { status: 200, corpo: { description: 'EKOS MARACUJA 200ML', avg_price: 49.9, thumbnail: 'https://cdn.exemplo.com/f.jpg', brand: { name: 'NATURA' } } }
     };
     const r1 = await consultarCodigoOnline(prisma, CODIGO, { buscador, env });
-    expect(r1).toEqual({
+    expect(r1).toMatchObject({
       encontrado: true,
       do_cache: false,
+      busca_limitada: false,
+      fontes_consultadas: ['Cosmos Bluesoft'],
       produto: { nome: 'EKOS MARACUJA 200ML', marca_nome: 'NATURA', preco_medio_centavos: 4990, imagem_url: 'https://cdn.exemplo.com/f.jpg', fonte: 'Cosmos Bluesoft' }
     });
     expect(chamadas).toHaveLength(1);
@@ -76,7 +78,7 @@ describe('Pesquisa online por código de barras e carga oficial da campanha', ()
 
   it('nenhuma fonte conhece: guarda "não encontrado"; todas fora do ar: avisa e não guarda', async () => {
     const r = await consultarCodigoOnline(prisma, CODIGO, { buscador, env });
-    expect(r).toEqual({ encontrado: false, produto: null, do_cache: false });
+    expect(r).toMatchObject({ encontrado: false, produto: null, do_cache: false, busca_limitada: false });
     expect((await consultarCodigoOnline(prisma, CODIGO, { buscador, env })).do_cache).toBe(true);
 
     respostas = { 'cosmos.bluesoft': 'erro', 'si5.com.br': { status: 429 }, openbeautyfacts: 'erro' };
@@ -136,5 +138,49 @@ describe('Pesquisa online por código de barras e carga oficial da campanha', ()
     });
     const depois = await prisma.produtoReferencia.findFirst({ where: { marca_chave: 'marca oficial teste', codigo_revista: '33333' } });
     expect(depois).toMatchObject({ preco_sugerido_centavos: 2990, origem: 'OFICIAL' });
+  });
+
+  it('sem token: busca limitada avisa e o "não encontrado" não envenena por 24 h (#17)', async () => {
+    const semToken = {}; // só Open Beauty Facts, que responde vazio (404 padrão do dublê)
+    const logs: Array<Record<string, unknown>> = [];
+    const agora = new Date('2026-12-21T12:00:00Z');
+    const r1 = await consultarCodigoOnline(prisma, CODIGO, { buscador, env: semToken, agora, log: (_m, d) => logs.push(d) });
+    expect(r1).toMatchObject({ encontrado: false, do_cache: false, busca_limitada: true, fontes_consultadas: ['Open Beauty Facts'] });
+    expect(r1.aviso).toMatch(/COSMOS_TOKEN/);
+    expect(logs).toEqual([{ fonte: 'Open Beauty Facts', resultado: 'vazio' }]);
+
+    // dentro da validade curta, vem do cache — mas continua avisando que é limitado
+    const r2 = await consultarCodigoOnline(prisma, CODIGO, { buscador, env: semToken, agora: new Date(agora.getTime() + 10 * 60 * 1000) });
+    expect(r2.do_cache).toBe(true);
+    expect(r2.aviso).toMatch(/COSMOS_TOKEN/);
+
+    // token configurado 31 minutos depois: consulta de novo e acha (não ficou envenenado)
+    respostas = { 'cosmos.bluesoft': { status: 200, corpo: { description: 'EKOS MARACUJA 200ML', brand: { name: 'NATURA' } } } };
+    const r3 = await consultarCodigoOnline(prisma, CODIGO, { buscador, env, agora: new Date(agora.getTime() + 31 * 60 * 1000) });
+    expect(r3).toMatchObject({ encontrado: true, do_cache: false, busca_limitada: false });
+    expect(r3.produto?.fonte).toBe('Cosmos Bluesoft');
+  });
+
+  it('fonte configurada falhou e a aberta respondeu vazio: cache negativo curto, com aviso da falha', async () => {
+    respostas = { 'cosmos.bluesoft': { status: 429 }, 'si5.com.br': 'erro' }; // OBF: 404
+    const logs: Array<Record<string, unknown>> = [];
+    const agora = new Date('2026-12-21T12:00:00Z');
+    const r = await consultarCodigoOnline(prisma, OUTRO, { buscador, env, agora, log: (_m, d) => logs.push(d) });
+    expect(r.encontrado).toBe(false);
+    expect(r.aviso).toMatch(/Não foi possível consultar: Cosmos Bluesoft, SI5 Global/);
+    // log por fonte, sem token nem dado sensível
+    expect(logs.map((l) => [l.fonte, l.resultado])).toEqual([
+      ['Cosmos Bluesoft', 'erro'],
+      ['SI5 Global', 'erro'],
+      ['Open Beauty Facts', 'vazio']
+    ]);
+    expect(JSON.stringify(logs)).not.toContain('token');
+    const guardado = await prisma.consultaCodigoOnline.findUnique({ where: { codigo_barras: OUTRO } });
+    expect(guardado?.cache_valido_ate?.getTime()).toBe(agora.getTime() + 30 * 60 * 1000);
+  });
+
+  it('nenhuma fonte configurada: erro claro dizendo o que falta, sem fingir busca', async () => {
+    await expect(consultarCodigoOnline(prisma, CODIGO, { buscador, env: { OPEN_BEAUTY_FACTS: '0' } })).rejects.toThrow(/COSMOS_TOKEN/);
+    expect(chamadas).toHaveLength(0);
   });
 });

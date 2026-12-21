@@ -271,6 +271,17 @@ export function ConfiguracoesPage() {
           </div>
         </Cartao>
 
+        <Cartao className="p-5 flex flex-col gap-3">
+          <h3 className="text-title-md font-bold">Modelos de mensagem do WhatsApp</h3>
+          <p className="text-body-md text-ink-secondary">
+            Textos prontos de cobrança, lembrete, encomenda pronta e agradecimento, com nome, valor e vencimento
+            trocados sozinhos. Edite do seu jeito ou restaure o padrão.
+          </p>
+          <div>
+            <Botao variante="secundario" onClick={() => navegar('/modelos-mensagem')}>Abrir modelos de mensagem</Botao>
+          </div>
+        </Cartao>
+
         <CartaoInstalar />
 
         <CartaoExportacao />

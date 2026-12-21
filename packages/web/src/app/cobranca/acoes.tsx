@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { linkWhatsApp, mensagemCobranca, type ResumoCobranca } from '@consultorasync/core';
+import type { ResumoCobranca } from '@consultorasync/core';
 import { apiFetch, formatarReais } from '../../lib/api';
 import { useSessao } from '../SessaoContext';
 import { useAcoes } from '../AcoesContext';
+import { BotaoMensagem } from '../mensagens/BotaoMensagem';
+import { categoriaCobrancaConta, valoresCobrancaConta, valoresItens } from '../mensagens/modelos';
 import { CampoVencimento, VENCIMENTO_VAZIO, vencimentoIncompleto, vencimentoParaPayload, type ValorVencimento } from './CampoVencimento';
 
 interface ContaCobravel {
@@ -10,27 +12,23 @@ interface ContaCobravel {
   valor_total: number;
   cliente: { nome: string; telefone: string | null };
   cobranca: ResumoCobranca;
+  itens?: Array<{ quantidade: number; status_entrega: string; produto: { nome: string } }>;
 }
 
-/** Abre o WhatsApp da cliente com um lembrete pronto. Sem telefone, avisa. */
+/**
+ * Cobrar com modelo de mensagem: abre o seletor com o modelo de cobrança
+ * (vencida ou lembrete) já preenchido; ela confere e abre o WhatsApp.
+ * Sem telefone, o seletor oferece copiar o texto.
+ */
 export function BotaoCobrar({ conta, compacto }: { conta: ContaCobravel; compacto?: boolean }) {
-  const { avisar } = useAcoes();
-  const link = linkWhatsApp(conta.cliente.telefone, mensagemCobranca(conta.cliente.nome, conta.cobranca, formatarReais));
   return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!link) return avisar(`${conta.cliente.nome} não tem telefone cadastrado. Inclua na ficha da cliente.`);
-        window.open(link, '_blank', 'noopener');
-      }}
-      className={`whitespace-nowrap rounded-md font-semibold text-meta border ${
-        link ? 'border-status-available text-status-available hover:bg-status-available-bg' : 'border-border-strong text-ink-muted'
-      } ${compacto ? 'px-2 min-h-[36px]' : 'px-3 min-h-[40px]'}`}
-      aria-label={`Cobrar ${conta.cliente.nome} pelo WhatsApp`}
-    >
-      Cobrar
-    </button>
+    <BotaoMensagem
+      cliente={conta.cliente}
+      valores={{ ...valoresCobrancaConta(conta.cobranca), itens: valoresItens(conta.itens ?? []) }}
+      categoriaSugerida={categoriaCobrancaConta(conta.cobranca)}
+      rotulo="Cobrar"
+      variante={compacto ? 'compacto' : 'cobrar'}
+    />
   );
 }
 

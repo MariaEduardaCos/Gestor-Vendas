@@ -13,6 +13,9 @@ describe('formatação das telas', () => {
     expect(formatarData(null)).toBe('—');
     expect(formatarData(undefined)).toBe('—');
     expect(formatarData('2026-12-21T12:00:00.000Z')).toMatch(/21\/12\/26/);
+    // Data sem hora é dia de calendário: não pode voltar um dia no fuso local.
+    expect(formatarData('2026-12-21')).toBe('21/12/26');
+    expect(formatarData('2026-12-27')).toBe('27/12/26');
   });
 
   it('conta dias desde uma data', () => {

@@ -15,7 +15,14 @@
  * - Conta vencida sem pagar NÃO entra no previsto: vai para a lista de
  *   cobrança, separada. Conta sem data combinada também fica separada,
  *   porque não dá para prever quando entra.
- * - Caixa é o dinheiro que ela já tem, informado por ela.
+ * - Caixa é o dinheiro que ela já tem em mãos. O sistema não sabe quanto
+ *   do recebido ainda está com ela (pode ter gasto fora do sistema), por
+ *   isso o caixa é informado por ela. Como ponto de partida editável,
+ *   sugerimos recebido líquido − boletos já pagos − devoluções em
+ *   dinheiro (sugerirCaixa): é SUGESTÃO identificada como tal, nunca fato,
+ *   e valor informado por ela nunca é sobrescrito. Sem essa sugestão, o
+ *   campo vazio valia zero e a tela dizia "faltam R$ 270" para quem já
+ *   tinha recebido R$ 870 da encomenda do boleto (feedback de 21/12/2026).
  */
 import { calcularCobranca, type ResumoCobranca } from './cobranca.js';
 import { situacaoVencimento, type StatusBoleto } from './boleto-regras.js';
@@ -210,5 +217,49 @@ export function calcularCobertura(entrada: EntradaCobertura): ResultadoCobertura
     falta_centavos: saldo < 0 ? -saldo : 0,
     sobra_centavos: saldo > 0 ? saldo : 0,
     proximo_boleto: boletosNaJanela[0] ?? null
+  };
+}
+
+export interface EntradaSugestaoCaixa {
+  /** Total recebido líquido das clientes (já descontadas as taxas de maquininha). */
+  recebido_liquido_centavos: number;
+  /** Total já pago às marcas em boletos/faturas (valor efetivamente pago). */
+  boletos_pagos_centavos: number;
+  /** Devoluções em dinheiro/Pix já feitas às clientes. */
+  devolvido_centavos?: number;
+}
+
+export interface SugestaoCaixa {
+  /** Valor sugerido para o campo de caixa, sempre >= 0. É sugestão, não fato. */
+  valor_centavos: number;
+  recebido_liquido_centavos: number;
+  boletos_pagos_centavos: number;
+  devolvido_centavos: number;
+  /** recebido − boletos pagos − devolvido, sem piso: pode ser negativa. */
+  diferenca_centavos: number;
+  /** true quando a diferença deu negativa (pagou mais do que recebeu no sistema). */
+  negativa: boolean;
+}
+
+/**
+ * Sugestão de caixa inicial: o que entrou líquido das clientes menos o que
+ * já saiu para as marcas (e devoluções). Não sabe de gastos fora do
+ * sistema nem de dinheiro que entrou por fora — por isso é só ponto de
+ * partida editável. Diferença negativa sugere 0, sem esconder o sinal:
+ * a tela explica que, pelo registrado, ela já pagou mais do que recebeu.
+ */
+export function sugerirCaixa(entrada: EntradaSugestaoCaixa): SugestaoCaixa {
+  const naoNegativo = (v: number | undefined) => Math.max(0, Math.trunc(v || 0));
+  const recebido = naoNegativo(entrada.recebido_liquido_centavos);
+  const boletosPagos = naoNegativo(entrada.boletos_pagos_centavos);
+  const devolvido = naoNegativo(entrada.devolvido_centavos);
+  const diferenca = recebido - boletosPagos - devolvido;
+  return {
+    valor_centavos: Math.max(0, diferenca),
+    recebido_liquido_centavos: recebido,
+    boletos_pagos_centavos: boletosPagos,
+    devolvido_centavos: devolvido,
+    diferenca_centavos: diferenca,
+    negativa: diferenca < 0
   };
 }

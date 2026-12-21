@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { MarcaDTO, ProdutoDTO } from '../types/produto';
 import { EspelhoPedido, type LinhaEspelho } from './EspelhoPedido';
 import { FotoProduto } from './FotoProduto';
@@ -25,6 +25,7 @@ interface ItemPendencia {
   imagem_url?: string | null;
   marca_id: string;
   quantidade: number;
+  quantidade_ja_pedida?: number;
   custo_unitario_centavos: number | null;
   selecionado: boolean;
 }
@@ -61,6 +62,9 @@ export function CompraMarcaModal({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [compraSucesso, setCompraSucesso] = useState<any | null>(null);
+  // Chave de idempotência desta abertura do modal: se a rede falhar e ela
+  // tentar de novo, o servidor devolve a mesma compra em vez de duplicar.
+  const chaveIdempotenciaRef = useRef<string>('');
 
   // Fechar com ESC
   useEffect(() => {
@@ -76,6 +80,10 @@ export function CompraMarcaModal({
   // Carregar marcas ao abrir
   useEffect(() => {
     if (isOpen) {
+      chaveIdempotenciaRef.current =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `compra-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
       setCompraSucesso(null);
       setErro(null);
       setNumeroPedido('');
@@ -295,6 +303,7 @@ export function CompraMarcaModal({
         method: 'POST',
         headers,
         body: JSON.stringify({
+          idempotency_key: chaveIdempotenciaRef.current,
           marca_id: marcaSelecionadaId,
           numero_pedido: numeroPedido.trim() || null,
           observacoes: observacoes.trim() || null,
@@ -479,6 +488,11 @@ export function CompraMarcaModal({
                             <p className="text-meta text-brand-primary font-semibold">
                               👤 Cliente: {item.cliente_nome}
                             </p>
+                            {Boolean(item.quantidade_ja_pedida && item.quantidade_ja_pedida > 0) && (
+                              <p className="text-meta text-ink-muted">
+                                {item.quantidade_ja_pedida} un já estão em pedido à marca; aqui só entra o restante.
+                              </p>
+                            )}
                           </div>
                         </div>
                         <span className="text-label-strong font-bold text-ink-primary bg-surface-sunken px-2.5 py-1 rounded">

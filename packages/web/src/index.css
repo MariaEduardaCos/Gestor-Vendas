@@ -36,3 +36,38 @@ body {
 .animate-scale-up {
   animation: scaleUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* Recibo de pagamento: na impressão (ou salvar como PDF) sai só a folha do
+   recibo, sem o app atrás nem os botões. O modal vive em portal no body. */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body > *:not(.recibo-portal) {
+    display: none !important;
+  }
+
+  .recibo-portal {
+    position: static !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #fff !important;
+    backdrop-filter: none !important;
+  }
+
+  .recibo-sem-impressao {
+    display: none !important;
+  }
+
+  .recibo-impressao {
+    box-shadow: none !important;
+    border: 1px solid #d4d4d4;
+    border-radius: 0 !important;
+    width: 100%;
+    max-width: 170mm;
+    margin: 0 auto;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

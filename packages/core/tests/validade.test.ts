@@ -138,13 +138,15 @@ describe('Modelos de mensagem', () => {
       valor: 'R$ 64,95',
       data: '22/12/2026'
     });
-    expect(texto).toBe('Oi, Ana! Passando para lembrar que a parcela de R$ 64,95 vence em 22/12/2026. Qualquer coisa, me chama. Obrigada!');
+    expect(texto).toContain('Oi, Ana!');
+    expect(texto).toContain('pagamento de R$ 64,95');
+    expect(texto).toContain('vencimento era em 22/12/2026');
   });
 
-  it('deixa à mostra o campo que faltou', () => {
+  it('campo que faltou não vaza para a cliente: a frase sai inteira', () => {
     const texto = preencherModelo('Oi, {primeiro_nome}! Chegou {produto}.', { nome: 'Bia' });
-    expect(texto).toBe('Oi, Bia! Chegou {produto}.');
-    expect(camposFaltando(texto)).toEqual(['produto']);
+    expect(texto).toBe('Oi, Bia!');
+    expect(camposFaltando('Chegou {produto}.')).toEqual(['itens']);
   });
 });
 

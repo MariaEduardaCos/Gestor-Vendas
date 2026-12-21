@@ -13,6 +13,8 @@ import {
 import type { PrismaClient } from '@prisma/client';
 import { imagemSegura } from '../services/consulta-online.js';
 import { listarSugestoes, usarReferencia, ReferenciaNaoEncontrada } from '../services/catalogo-virtual.js';
+import { acharReferenciaExistente } from '../services/catalogo-oficial.js';
+import { ErroCodigoProduto, sincronizarCodigosDoEspelho } from '../services/produto-codigos.js';
 
 interface ImportarCatalogoBody {
   ciclo: string;
@@ -49,7 +51,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
   );
 
   // POST /api/catalogo/sugestoes/:id/usar — traz o item do catálogo para a conta (ou devolve o que ela já tem)
-  fastify.post<{ Params: { id: string } }>(
+  fastify.post<{ Params: { id: string }; Body: { codigo?: string } }>(
     '/api/catalogo/sugestoes/:id/usar',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
@@ -58,10 +60,15 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
         const { produto, criado } = await usarReferencia(
           fastify.prisma,
           { operacaoId: session.operacaoId, operadorId: session.operadorId, operadorNome: session.operadorNome },
-          request.params.id
+          request.params.id,
+          // Código bipado/digitado que levou à sugestão: fica guardado no produto.
+          request.body?.codigo
         );
         return reply.status(criado ? 201 : 200).send(produto);
       } catch (e) {
+        if (e instanceof ErroCodigoProduto) {
+          return reply.status(e.status).type('application/problem+json').send(createProblemDetails(e.status, e.tipo, e.titulo, e.message));
+        }
         if (e instanceof ReferenciaNaoEncontrada) {
           return reply.status(404).type('application/problem+json').send(
             createProblemDetails(404, 'NOT_FOUND', 'Produto fora do catálogo', e.message)
@@ -100,7 +107,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const existentes = await request.tenantPrisma.produto.findMany({ where: { marca_id: marca.id } });
+      const existentes = await request.tenantPrisma.produto.findMany({ where: { marca_id: marca.id }, include: { codigos: { select: { tipo: true, valor: true } } } });
       const acoes = planejarImportacaoCatalogo(
         existentes.map((p) => ({
           id: p.id,
@@ -108,6 +115,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
           variante: p.variante,
           codigoBarras: p.codigo_barras,
           codigoRevista: p.codigo_revista,
+          codigos: p.codigos as Array<{ tipo: 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO'; valor: string }>,
           precoVendaCentavos: p.preco_venda_centavos
         })),
         itens
@@ -170,6 +178,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
                 ciclo_catalogo: cicloLimpo
               }
             });
+            await sincronizarCodigosDoEspelho(tx as unknown as PrismaClient, session.operacaoId, { id: novo.id, codigo_barras: novo.codigoBarras, codigo_revista: novo.codigoRevista }, 'CATALOGO');
             continue;
           }
 
@@ -184,6 +193,12 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
                 imagem_url: atual.imagem_url ?? imagemSegura(linha.imagemUrl)
               }
             });
+            await sincronizarCodigosDoEspelho(
+              tx as unknown as PrismaClient,
+              session.operacaoId,
+              { id: atual.id, codigo_barras: linha.codigoBarras ?? atual.codigo_barras, codigo_revista: linha.codigoRevista ?? atual.codigo_revista },
+              'CATALOGO'
+            );
             continue;
           }
 
@@ -212,6 +227,12 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
               ciclo_catalogo: cicloLimpo
             }
           });
+          await sincronizarCodigosDoEspelho(
+            tx as unknown as PrismaClient,
+            session.operacaoId,
+            { id: atual.id, codigo_barras: linha.codigoBarras ?? atual.codigo_barras, codigo_revista: linha.codigoRevista ?? atual.codigo_revista },
+            'CATALOGO'
+          );
         }
 
         await tx.marca.updateMany({
@@ -334,7 +355,8 @@ export async function contribuirCatalogoCompartilhado(db: PrismaClient, marcaNom
   const marcaChave = normalizarTexto(marcaNome);
   for (const l of linhas) {
     const chave = chaveProdutoCatalogo(l);
-    const existente = await db.produtoReferencia.findUnique({ where: { marca_chave_chave: { marca_chave: marcaChave, chave } } });
+    // Mesma identidade estável da carga oficial: EAN novo enriquece, não duplica.
+    const existente = await acharReferenciaExistente(db, marcaChave, l);
     if (!existente) {
       await db.produtoReferencia.create({
         data: {

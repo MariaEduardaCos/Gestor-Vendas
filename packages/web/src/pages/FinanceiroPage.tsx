@@ -33,6 +33,10 @@ export function FinanceiroPage() {
           <Linha rotulo="Recebido (líquido)" valor={formatarReais(r?.total_recebido_liquido_centavos)} forte />
           <Linha rotulo="Devolvido às clientes" valor={formatarReais(r?.total_devolvido_centavos)} />
         </dl>
+        <p className="text-meta text-ink-muted mt-3">
+          Recebido líquido não é ganho: boa parte dele paga a mercadoria à marca (veja "Seu ganho" abaixo) e parte já
+          saiu nos boletos pagos. É por isso que a cobertura abaixo sugere um caixa menor que o total recebido.
+        </p>
       </Cartao>
 
       <CoberturaCartao />

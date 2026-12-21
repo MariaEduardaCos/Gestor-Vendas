@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { classificarCodigo, normalizarTexto } from '@consultorasync/core';
-import type { ProdutoDTO, MarcaDTO } from '../types/produto';
+import type { ProdutoDTO, MarcaDTO, CodigoProdutoDTO } from '../types/produto';
 
 interface ProdutoModalProps {
   isOpen: boolean;
@@ -35,6 +35,12 @@ export function ProdutoModal({
   const [informarCustoManual, setInformarCustoManual] = useState(false);
   const [custoManualReais, setCustoManualReais] = useState('');
 
+  const [codigos, setCodigos] = useState<CodigoProdutoDTO[]>([]);
+  const [novoCodigo, setNovoCodigo] = useState('');
+  const [novoCodigoTipo, setNovoCodigoTipo] = useState<'AUTO' | 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO'>('AUTO');
+  const [mexendoCodigo, setMexendoCodigo] = useState(false);
+  const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
+
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -66,6 +72,16 @@ export function ProdutoModal({
         setVariante(produtoParaEditar.variante || '');
         setCodigoBarras(produtoParaEditar.codigo_barras || '');
         setCodigoRevista(produtoParaEditar.codigo_revista || '');
+        setCodigos(produtoParaEditar.codigos ?? []);
+        setNovoCodigo('');
+        setAvisoCodigo(null);
+        // Lista completa e atual dos códigos guardados (a da tela pode estar velha).
+        fetch(`/api/produtos/${produtoParaEditar.id}/codigos`, {
+          headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((lista) => { if (Array.isArray(lista)) setCodigos(lista); })
+          .catch(() => undefined);
         setImagemUrl(produtoParaEditar.imagem_url ?? null);
         setPrecoVendaReais((produtoParaEditar.preco_venda_centavos / 100).toFixed(2).replace('.', ','));
 
@@ -147,6 +163,57 @@ export function ProdutoModal({
     badgeProveniencia = 'ESTIMADO_PERCENTUAL';
     explicacaoCusto = `Calculado com base no desconto de ${marcaSelecionada.percentual_padrao}% da marca ${marcaSelecionada.nome}.`;
   }
+
+  const cabecalhos = () => ({
+    'Content-Type': 'application/json',
+    ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+  });
+
+  const adicionarCodigo = async () => {
+    if (!produtoParaEditar || !novoCodigo.trim()) return;
+    setMexendoCodigo(true);
+    setAvisoCodigo(null);
+    try {
+      const res = await fetch(`/api/produtos/${produtoParaEditar.id}/codigos`, {
+        method: 'POST',
+        headers: cabecalhos(),
+        body: JSON.stringify({ codigo: novoCodigo.trim(), tipo: novoCodigoTipo === 'AUTO' ? undefined : novoCodigoTipo, fonte: 'CADASTRO' })
+      });
+      const corpo = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(corpo?.detail || 'Não foi possível guardar este código.');
+      setCodigos(corpo.produto?.codigos ?? [...codigos, corpo.codigo]);
+      if (corpo.produto?.codigo_barras) setCodigoBarras(corpo.produto.codigo_barras);
+      if (corpo.produto?.codigo_revista) setCodigoRevista(corpo.produto.codigo_revista);
+      setNovoCodigo('');
+      setAvisoCodigo(`Código ${corpo.codigo.valor} guardado. Da próxima bipagem o produto é achado direto.`);
+    } catch (err: any) {
+      setAvisoCodigo(err.message || 'Não foi possível guardar este código.');
+    } finally {
+      setMexendoCodigo(false);
+    }
+  };
+
+  const removerCodigo = async (codigo: CodigoProdutoDTO) => {
+    if (!produtoParaEditar) return;
+    setMexendoCodigo(true);
+    setAvisoCodigo(null);
+    try {
+      const res = await fetch(`/api/produtos/${produtoParaEditar.id}/codigos/${codigo.id}`, {
+        method: 'DELETE',
+        headers: cabecalhos()
+      });
+      const corpo = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(corpo?.detail || 'Não foi possível remover este código.');
+      setCodigos(corpo.produto?.codigos ?? codigos.filter((c) => c.id !== codigo.id));
+      setCodigoBarras(corpo.produto?.codigo_barras ?? '');
+      setCodigoRevista(corpo.produto?.codigo_revista ?? '');
+      setAvisoCodigo(`Código ${codigo.valor} removido.`);
+    } catch (err: any) {
+      setAvisoCodigo(err.message || 'Não foi possível remover este código.');
+    } finally {
+      setMexendoCodigo(false);
+    }
+  };
 
   const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -353,6 +420,74 @@ export function ProdutoModal({
               <span className="text-[12px] text-ink-muted">O número do catálogo do ciclo, usado no pedido à marca</span>
             </div>
           </div>
+
+          {/* Códigos guardados do produto: ver, adicionar digitando e remover */}
+          {produtoParaEditar && (
+            <div className="p-4 bg-surface-base border border-border-hairline rounded-lg flex flex-col gap-3">
+              <div>
+                <span className="text-label-strong text-ink-primary font-bold">Códigos guardados deste produto</span>
+                <p className="text-meta text-ink-secondary">
+                  Todos os códigos que acham este produto ao bipar ou digitar. Guarde o da embalagem aqui
+                  mesmo que ele não esteja no catálogo da marca.
+                </p>
+              </div>
+              {codigos.length === 0 ? (
+                <p className="text-meta text-ink-muted">Nenhum código guardado ainda.</p>
+              ) : (
+                <ul className="flex flex-col gap-1" aria-label="Códigos guardados">
+                  {codigos.map((c) => (
+                    <li key={c.id} className="flex items-center gap-2 px-3 py-2 rounded-md bg-surface-raised border border-border-hairline">
+                      <span className="text-meta font-bold text-ink-secondary shrink-0">
+                        {c.tipo === 'EAN' ? 'Embalagem' : c.tipo === 'REVISTA' ? 'Revista' : c.tipo === 'SKU_MARCA' ? 'SKU da marca' : 'Interno'}
+                      </span>
+                      <span className="font-mono text-body-md flex-1 min-w-0 truncate">{c.valor}</span>
+                      <button
+                        type="button"
+                        disabled={mexendoCodigo}
+                        onClick={() => removerCodigo(c)}
+                        className="text-meta font-semibold text-status-danger underline min-h-[36px] px-1 disabled:opacity-50"
+                      >
+                        Remover
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  value={novoCodigoTipo}
+                  onChange={(e) => setNovoCodigoTipo(e.target.value as typeof novoCodigoTipo)}
+                  aria-label="Tipo do código novo"
+                  className="min-h-touch-target px-2 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md"
+                >
+                  <option value="AUTO">Detectar sozinho</option>
+                  <option value="EAN">Embalagem (EAN)</option>
+                  <option value="REVISTA">Revista</option>
+                  <option value="SKU_MARCA">SKU da marca</option>
+                  <option value="INTERNO">Interno</option>
+                </select>
+                <input
+                  type="text"
+                  value={novoCodigo}
+                  onChange={(e) => setNovoCodigo(e.target.value)}
+                  placeholder="Digite o código da embalagem"
+                  aria-label="Código novo do produto"
+                  className="flex-1 min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
+                />
+                <button
+                  type="button"
+                  disabled={mexendoCodigo || !novoCodigo.trim()}
+                  onClick={adicionarCodigo}
+                  className="min-h-touch-target px-4 rounded-md bg-brand-primary text-ink-inverse font-bold disabled:opacity-50"
+                >
+                  Guardar código
+                </button>
+              </div>
+              {avisoCodigo && (
+                <p role="status" className="text-meta text-ink-secondary">{avisoCodigo}</p>
+              )}
+            </div>
+          )}
 
           {/* Preço de Venda */}
           <div>

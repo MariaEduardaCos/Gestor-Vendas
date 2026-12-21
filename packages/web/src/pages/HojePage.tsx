@@ -18,9 +18,14 @@ export function HojePage() {
   const compras = useApiGet<CompraListagem[]>('/compras-marca');
   const estoque = useApiGet<EstoqueLinha[]>('/estoque');
   const marcas = useApiGet<unknown[]>('/marcas');
-  const cobertura = useApiGet<{ cobre: boolean; falta_centavos: number; sobra_centavos: number; total_a_pagar_centavos: number }>(
-    '/financeiro/cobertura?janela=7'
-  );
+  const cobertura = useApiGet<{
+    cobre: boolean;
+    falta_centavos: number;
+    sobra_centavos: number;
+    total_a_pagar_centavos: number;
+    caixa_centavos: number;
+    proximo_boleto: { marca_nome: string | null; valor_centavos: number; dias_para_vencer: number } | null;
+  }>('/financeiro/cobertura?janela=7');
 
   const listaContas = contas.dados ?? [];
   const emAberto = listaContas.filter((c) => c.status !== 'QUITADA' && saldoConta(c) > 0);
@@ -96,7 +101,12 @@ export function HojePage() {
                 : `Faltam ${formatarReais(cobertura.dados.falta_centavos)} para os boletos dos próximos 7 dias`}
             </span>
             <span className="block text-meta text-ink-secondary">
-              Conta sem o caixa que você tem em mãos e com o recebimento previsto das clientes. Ver a cobertura completa
+              {cobertura.dados.proximo_boleto &&
+                `Próximo boleto: ${formatarReais(cobertura.dados.proximo_boleto.valor_centavos)}` +
+                  `${cobertura.dados.proximo_boleto.marca_nome ? ` da ${cobertura.dados.proximo_boleto.marca_nome}` : ''}, ` +
+                  `${cobertura.dados.proximo_boleto.dias_para_vencer === 0 ? 'vence hoje' : cobertura.dados.proximo_boleto.dias_para_vencer === 1 ? 'vence amanhã' : `vence em ${cobertura.dados.proximo_boleto.dias_para_vencer} dias`}. `}
+              Conta com o caixa sugerido de {formatarReais(cobertura.dados.caixa_centavos)} (recebido menos boletos já
+              pagos — confira no Financeiro) e o recebimento previsto das clientes. Ver a cobertura completa
             </span>
           </span>
           <Icone nome="seta" />

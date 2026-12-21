@@ -4,6 +4,7 @@ import {
   calcularGanhoConta,
   createProblemDetails,
   resumirGanho,
+  sugerirCaixa,
   type JanelaCobertura,
   type StatusBoleto
 } from '@consultorasync/core';
@@ -40,14 +41,20 @@ export const financeiroRoutes: FastifyPluginAsync = async (fastify) => {
       janelaBruta === '7' ? 7 : janelaBruta === '14' ? 14 : janelaBruta === 'mes' ? 'MES' : null;
     if (!janela) return reply.status(400).type('application/problem+json').send(invalido('Janela deve ser 7, 14 ou mes.'));
 
-    const caixa = Number(query.caixa_centavos ?? 0);
-    if (!Number.isInteger(caixa) || caixa < 0 || caixa > 100_000_000) {
+    // Caixa informado por ela manda. Sem o parâmetro, entra a SUGESTÃO
+    // (recebido líquido − boletos pagos − devoluções) como ponto de
+    // partida editável, identificada em caixa_origem/caixa_sugerido —
+    // nunca como fato. Antes, campo vazio valia zero e a tela dizia
+    // "faltam R$ 270" para quem já tinha recebido a encomenda inteira.
+    const caixaInformado = query.caixa_centavos !== undefined;
+    const caixaPedido = Number(query.caixa_centavos ?? 0);
+    if (!Number.isInteger(caixaPedido) || caixaPedido < 0 || caixaPedido > 100_000_000) {
       return reply.status(400).type('application/problem+json').send(invalido('Informe o caixa em centavos, sem valor negativo.'));
     }
     const incluirVencidos = query.incluir_vencidos !== 'false';
     const hoje = hojeLocal();
 
-    const [boletos, contas] = await Promise.all([
+    const [boletos, contas, pagamentos, boletosPagos, devolucoes] = await Promise.all([
       request.tenantPrisma.boleto.findMany({
         where: { status: 'ABERTO' },
         include: { marca: true },
@@ -56,8 +63,27 @@ export const financeiroRoutes: FastifyPluginAsync = async (fastify) => {
       request.tenantPrisma.conta.findMany({
         where: { status: { notIn: ['QUITADA', 'CANCELADA'] } },
         include: { cliente: true, parcelas: { orderBy: { numero: 'asc' } } }
+      }) as Promise<any[]>,
+      request.tenantPrisma.pagamentoConta.findMany({
+        where: { status: 'CONFIRMADO' },
+        select: { valor_liquido_centavos: true }
+      }) as Promise<any[]>,
+      request.tenantPrisma.boleto.findMany({
+        where: { status: 'PAGO' },
+        select: { valor_centavos: true, valor_pago_centavos: true }
+      }) as Promise<any[]>,
+      request.tenantPrisma.excedentePendente.findMany({
+        where: { status: 'DEVOLVIDO_DINHEIRO' },
+        select: { valor_centavos: true }
       }) as Promise<any[]>
     ]);
+
+    const caixaSugerido = sugerirCaixa({
+      recebido_liquido_centavos: pagamentos.reduce((t, p) => t + p.valor_liquido_centavos, 0),
+      boletos_pagos_centavos: boletosPagos.reduce((t, b) => t + (b.valor_pago_centavos ?? b.valor_centavos), 0),
+      devolvido_centavos: devolucoes.reduce((t, d) => t + d.valor_centavos, 0)
+    });
+    const caixa = caixaInformado ? caixaPedido : caixaSugerido.valor_centavos;
 
     const resultado = calcularCobertura({
       hoje,
@@ -92,17 +118,34 @@ export const financeiroRoutes: FastifyPluginAsync = async (fastify) => {
       linha_digitavel: linhaPorId.get(b.id) ?? null
     });
 
+    const reais = (centavos: number) =>
+      (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const dataCurta = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/').slice(0, 5);
+    const quandoVence = (b: { dias_para_vencer: number; vencimento: string }) =>
+      b.dias_para_vencer === 0
+        ? `hoje, ${dataCurta(b.vencimento)}`
+        : b.dias_para_vencer === 1
+          ? `amanhã, ${dataCurta(b.vencimento)}`
+          : `em ${b.dias_para_vencer} dias, ${dataCurta(b.vencimento)}`;
+
     return reply.send({
       ...resultado,
+      // De onde veio o caixa usado na conta: 'informado' por ela ou
+      // 'sugerido' pelo sistema (ponto de partida editável, não fato).
+      caixa_origem: caixaInformado ? 'informado' : 'sugerido',
+      caixa_sugerido: caixaSugerido,
       boletos_vencidos: resultado.boletos_vencidos.map(comLinha),
       boletos_na_janela: resultado.boletos_na_janela.map(comLinha),
       proximo_boleto: resultado.proximo_boleto ? comLinha(resultado.proximo_boleto) : null,
+      // Só avisa quando há recebimento previsto na conta: sem previsto, o
+      // título da tela já diz o que falta e quando vence.
       aviso:
-        resultado.cobre || !resultado.proximo_boleto
+        resultado.cobre || !resultado.proximo_boleto || resultado.total_a_receber_previsto_centavos === 0
           ? null
-          : `Faltam ${(resultado.falta_centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} ` +
-            `para o boleto ${resultado.proximo_boleto.marca_nome ? `da ${resultado.proximo_boleto.marca_nome} ` : ''}` +
-            `que vence em ${resultado.proximo_boleto.dias_para_vencer} dia(s), se as clientes pagarem o combinado.`
+          : `Mesmo se as clientes pagarem o combinado (${reais(resultado.total_a_receber_previsto_centavos)} previstos), ` +
+            `ainda faltam ${reais(resultado.falta_centavos)}. O próximo boleto ` +
+            `${resultado.proximo_boleto.marca_nome ? `da ${resultado.proximo_boleto.marca_nome}, ` : ''}` +
+            `de ${reais(resultado.proximo_boleto.valor_centavos)}, vence ${quandoVence(resultado.proximo_boleto)}.`
     });
   });
 

@@ -66,7 +66,11 @@ export function formatarReais(centavos: number | null | undefined): string {
 
 export function formatarData(iso: string | null | undefined): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  // Data sem hora ("2026-12-21") é dia de calendário, não instante: sem o
+  // meio-dia, o JS lê meia-noite UTC e no fuso de Brasília mostra o dia
+  // anterior (a janela de 7 dias aparecia "até 26/12" em vez de 27/12).
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T12:00:00`) : new Date(iso);
+  return data.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
 }
 
 export function diasDesde(iso: string): number {

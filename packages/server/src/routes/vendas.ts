@@ -7,9 +7,11 @@ import {
   DomainError,
   EstoqueItem,
   badRequestError,
-  hojeNoFuso
+  hojeNoFuso,
+  statusItemCancelado
 } from '@consultorasync/core';
 import { garantirSaidaSemVencidos, sincronizarLotes } from '../services/lotes-estoque.js';
+import { recalcularStatusEncomendas } from '../services/encomenda-status.js';
 
 interface ItemVendaInput {
   produto_id: string;
@@ -534,6 +536,8 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
             }
           });
 
+          await recalcularStatusEncomendas(tx, [itemConta.encomenda_id]);
+
           // Carrega todos os itens da conta para calcular novo status consolidado
           const todosItens = await tx.itemConta.findMany({
             where: { conta_id: id, operacao_id: session.operacaoId }
@@ -686,6 +690,11 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
             }
           });
 
+          await recalcularStatusEncomendas(
+            tx,
+            itensEntregues.map((it: any) => it.encomenda_id)
+          );
+
           const todosItensAtualizados = await tx.itemConta.findMany({
             where: { conta_id: id, operacao_id: session.operacaoId }
           });
@@ -757,7 +766,7 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
             );
           }
 
-          if (itemConta.status_entrega === 'CANCELADO') {
+          if (statusItemCancelado(itemConta.status_entrega)) {
             throw new DomainError(
               createProblemDetails(400, 'ITEM_JA_CANCELADO', 'Item Já Cancelado', 'Este item já foi cancelado anteriormente.')
             );
@@ -832,7 +841,7 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
             where: {
               conta_id: id.trim(),
               operacao_id: session.operacaoId,
-              status_entrega: { not: 'CANCELADO' }
+              status_entrega: { notIn: ['CANCELADO', 'CANCELADO_FALTA_FABRICA'] }
             }
           });
 
@@ -914,6 +923,8 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
             }
           });
 
+          await recalcularStatusEncomendas(tx, [itemConta.encomenda_id]);
+
           return {
             mensagem: 'Item cancelado com sucesso e reserva física liberada para pronta-entrega.',
             item: itemAtualizado,
@@ -939,7 +950,7 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
 };
 
 export function calcularStatusEntregaConta(itens: Array<{ status_entrega: string }>): string {
-  const itensAtivos = itens.filter((i) => i.status_entrega !== 'CANCELADO');
+  const itensAtivos = itens.filter((i) => !statusItemCancelado(i.status_entrega));
   if (itensAtivos.length === 0) return 'SEM_ITENS';
 
   const todosEntregues = itensAtivos.every((i) => i.status_entrega === 'ENTREGUE');

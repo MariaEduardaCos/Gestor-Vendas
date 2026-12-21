@@ -54,20 +54,41 @@ export function variantesCodigoBarras(codigo: string): string[] {
   return [...formas];
 }
 
+/** Tipo de um código guardado do produto (tabela produto_codigos). */
+export type TipoCodigoProduto = 'EAN' | 'REVISTA' | 'SKU_MARCA' | 'INTERNO';
+
+export interface CodigoDoProduto {
+  tipo: TipoCodigoProduto;
+  valor: string;
+}
+
 export interface ProdutoComCodigos {
   codigo_barras?: string | null;
   codigo_revista?: string | null;
+  /** Todos os códigos conhecidos (aprendidos inclusive); os campos acima são o espelho principal. */
+  codigos?: CodigoDoProduto[];
 }
 
-/** O produto tem este código (de barras, em qualquer forma equivalente, ou da revista)? */
+/**
+ * O produto tem este código? Vale o espelho (codigo_barras/codigo_revista) e
+ * qualquer código da lista: EAN em qualquer forma equivalente (UPC/EAN-13/
+ * GTIN-14), código da revista, e SKU/interno digitado igual (sem caixa).
+ */
 export function produtoTemCodigo(produto: ProdutoComCodigos, entrada: string): boolean {
   const c = classificarCodigo(entrada);
+  const codigos = produto.codigos ?? [];
   if (c.tipo === 'BARRAS') {
+    const formas = variantesCodigoBarras(c.valor);
     const atual = limparCodigoBarras(produto.codigo_barras);
-    return !!atual && variantesCodigoBarras(c.valor).includes(atual);
+    if (atual && formas.includes(atual)) return true;
+    return codigos.some((k) => k.tipo === 'EAN' && formas.includes(k.valor));
   }
-  if (c.tipo === 'REVISTA') return limparCodigoRevista(produto.codigo_revista) === c.valor;
-  return false;
+  if (c.tipo === 'REVISTA') {
+    if (limparCodigoRevista(produto.codigo_revista) === c.valor) return true;
+    return codigos.some((k) => k.tipo === 'REVISTA' && k.valor === c.valor);
+  }
+  const texto = c.valor.trim().toUpperCase();
+  return !!texto && codigos.some((k) => (k.tipo === 'SKU_MARCA' || k.tipo === 'INTERNO') && k.valor.toUpperCase() === texto);
 }
 
 /**

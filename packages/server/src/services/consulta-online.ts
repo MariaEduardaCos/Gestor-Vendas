@@ -12,6 +12,13 @@ import type { PrismaClient } from '@prisma/client';
  *
  * Só o código de barras sai do servidor; nenhum dado da revendedora ou das clientes.
  * O resultado fica guardado (ConsultaCodigoOnline) para não gastar o limite diário das fontes.
+ *
+ * Cache negativo honesto (#17): "não encontrado" só vale 24 h quando uma fonte
+ * configurada com token (Cosmos/SI5) respondeu vazio sem falhas. Se só a fonte
+ * aberta respondeu, ou alguma fonte configurada falhou, o "não encontrado"
+ * vale poucos minutos — configurar o token depois não fica envenenado por um dia.
+ * Sem token, a busca continua só com a Open Beauty Facts, mas avisa que está
+ * limitada em vez de fingir que pesquisou nas bases fortes.
  */
 
 export interface ProdutoOnline {
@@ -27,7 +34,16 @@ export interface ResultadoConsultaOnline {
   produto: ProdutoOnline | null;
   /** Veio do que já estava guardado, sem consultar as fontes de novo. */
   do_cache: boolean;
+  /** Fontes que responderam nesta consulta (vazio quando veio do cache). */
+  fontes_consultadas: string[];
+  /** true quando nenhuma fonte com token está configurada (só a aberta, se ligada). */
+  busca_limitada: boolean;
+  /** Aviso honesto para a tela (busca limitada, fonte que falhou); null se nada a avisar. */
+  aviso: string | null;
 }
+
+/** Log de status por fonte: só nome da fonte e resultado, nunca token nem dado da revendedora. */
+export type LogConsultaOnline = (mensagem: string, dados: Record<string, unknown>) => void;
 
 export class FontesIndisponiveis extends Error {}
 
@@ -54,6 +70,8 @@ export function ambienteConsultaOnline(): Ambiente {
 
 const VALIDADE_ACHADO_MS = 30 * 24 * 3600 * 1000;
 const VALIDADE_NAO_ACHADO_MS = 24 * 3600 * 1000;
+/** "Não encontrado" sem fonte confiável: vale só isto, para não envenenar a busca. */
+const VALIDADE_NAO_ACHADO_LIMITADO_MS = 30 * 60 * 1000;
 const ESPERA_MS = 6000;
 const AGENTE = 'revenda-app/1.0';
 
@@ -75,7 +93,8 @@ const reaisParaCentavos = (v: unknown): number | null => {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : null;
 };
 
-type Fonte = { nome: string; buscar: (codigo: string, buscador: Buscador) => Promise<ProdutoOnline | null> };
+/** confiavel = fonte com token configurado (Cosmos/SI5); a aberta tem cobertura fraca. */
+type Fonte = { nome: string; confiavel: boolean; buscar: (codigo: string, buscador: Buscador) => Promise<ProdutoOnline | null> };
 
 /** null = a fonte respondeu que não conhece o código; erro = fonte fora do ar ou no limite. */
 function fontesAtivas(env: Ambiente): Fonte[] {
@@ -86,6 +105,7 @@ function fontesAtivas(env: Ambiente): Fonte[] {
   if (env.COSMOS_TOKEN) {
     fontes.push({
       nome: 'Cosmos Bluesoft',
+      confiavel: true,
       buscar: async (codigo, buscador) => {
         const r = await buscador(`https://api.cosmos.bluesoft.com.br/gtins/${codigo}.json`, {
           headers: { 'X-Cosmos-Token': env.COSMOS_TOKEN!, 'User-Agent': 'Cosmos-API-Request', Accept: 'application/json' },
@@ -110,6 +130,7 @@ function fontesAtivas(env: Ambiente): Fonte[] {
   if (env.SI5_TOKEN) {
     fontes.push({
       nome: 'SI5 Global',
+      confiavel: true,
       buscar: async (codigo, buscador) => {
         const r = await buscador(`https://global.si5.com.br/api/produtos/${codigo}`, {
           headers: { Authorization: `Bearer ${env.SI5_TOKEN}`, Accept: 'application/json' },
@@ -135,6 +156,7 @@ function fontesAtivas(env: Ambiente): Fonte[] {
   if (env.OPEN_BEAUTY_FACTS !== '0') {
     fontes.push({
       nome: 'Open Beauty Facts',
+      confiavel: false,
       buscar: async (codigo, buscador) => {
         const r = await buscador(
           `https://world.openbeautyfacts.org/api/v2/product/${codigo}.json?fields=product_name,product_name_pt,brands,image_url`,
@@ -163,19 +185,58 @@ export function consultaOnlineDisponivel(env: Ambiente = ambienteConsultaOnline(
   return fontesAtivas(env).length > 0;
 }
 
+export interface EstadoConsultaOnline {
+  /** Alguma fonte responde (com token ou só a aberta). */
+  disponivel: boolean;
+  /** Cosmos e/ou SI5 configurados no servidor. */
+  fontes_com_token: string[];
+  /** Sem token: a busca externa não está configurada por completo. */
+  busca_limitada: boolean;
+  aviso: string | null;
+}
+
+export const AVISO_SEM_TOKEN =
+  'A busca externa forte não está configurada neste servidor (faltam COSMOS_TOKEN e/ou SI5_TOKEN no Render). ' +
+  'Só a base aberta Open Beauty Facts foi consultada, que conhece poucos produtos de venda direta no Brasil. ' +
+  'Se o produto já está no seu cadastro, vincule o código a ele em vez de cadastrar de novo.';
+
+export function estadoConsultaOnline(env: Ambiente = ambienteConsultaOnline()): EstadoConsultaOnline {
+  const fontes = fontesAtivas(env);
+  const comToken = fontes.filter((f) => f.confiavel).map((f) => f.nome);
+  const limitada = comToken.length === 0;
+  return {
+    disponivel: fontes.length > 0,
+    fontes_com_token: comToken,
+    busca_limitada: limitada,
+    aviso: limitada && fontes.length > 0 ? AVISO_SEM_TOKEN : null
+  };
+}
+
 export async function consultarCodigoOnline(
   db: PrismaClient,
   codigo: string,
-  opcoes: { buscador: Buscador; env?: Ambiente; agora?: Date }
+  opcoes: { buscador: Buscador; env?: Ambiente; agora?: Date; log?: LogConsultaOnline }
 ): Promise<ResultadoConsultaOnline> {
   const agora = opcoes.agora ?? new Date();
+  const env = opcoes.env ?? ambienteConsultaOnline();
+  const estado = estadoConsultaOnline(env);
+  const log: LogConsultaOnline = opcoes.log ?? ((mensagem, dados) => console.info(mensagem, dados));
+
   const guardado = await db.consultaCodigoOnline.findUnique({ where: { codigo_barras: codigo } });
   if (guardado) {
-    const validade = guardado.encontrado ? VALIDADE_ACHADO_MS : VALIDADE_NAO_ACHADO_MS;
-    if (agora.getTime() - guardado.consultado_em.getTime() < validade) {
+    const idade = agora.getTime() - guardado.consultado_em.getTime();
+    const validade = guardado.encontrado
+      ? VALIDADE_ACHADO_MS
+      : guardado.cache_valido_ate
+        ? guardado.cache_valido_ate.getTime() - guardado.consultado_em.getTime()
+        : VALIDADE_NAO_ACHADO_MS;
+    if (idade < validade) {
       return {
         encontrado: guardado.encontrado,
         do_cache: true,
+        fontes_consultadas: [],
+        busca_limitada: estado.busca_limitada,
+        aviso: guardado.encontrado ? null : estado.aviso,
         produto: guardado.encontrado
           ? {
               nome: guardado.nome!,
@@ -189,27 +250,44 @@ export async function consultarCodigoOnline(
     }
   }
 
-  const fontes = fontesAtivas(opcoes.env ?? ambienteConsultaOnline());
-  if (fontes.length === 0) throw new FontesIndisponiveis('A pesquisa online está desligada neste servidor.');
+  const fontes = fontesAtivas(env);
+  if (fontes.length === 0) {
+    throw new FontesIndisponiveis(
+      env.CONSULTA_ONLINE === '0'
+        ? 'A pesquisa online está desligada neste servidor (CONSULTA_ONLINE=0).'
+        : 'A busca externa não está configurada neste servidor: faltam COSMOS_TOKEN e/ou SI5_TOKEN (e a base aberta está desligada). Vincule o código a um produto já cadastrado ou cadastre à mão.'
+    );
+  }
 
   let achado: ProdutoOnline | null = null;
-  let respostas = 0;
+  const responderam: string[] = [];
+  const falharam: string[] = [];
+  let confiavelRespondeuVazio = false;
+  let confiavelFalhou = false;
   for (const fonte of fontes) {
     try {
       const produto = await fonte.buscar(codigo, opcoes.buscador);
-      respostas++;
+      responderam.push(fonte.nome);
+      log('consulta-online: fonte respondeu', { fonte: fonte.nome, resultado: produto ? 'achou' : 'vazio' });
       if (produto) {
         achado = produto;
         break;
       }
-    } catch {
-      /* fonte fora do ar ou no limite: tenta a próxima */
+      if (fonte.confiavel) confiavelRespondeuVazio = true;
+    } catch (e) {
+      falharam.push(fonte.nome);
+      if (fonte.confiavel) confiavelFalhou = true;
+      // Só o status/erro genérico: nunca token, URL com credencial ou dado da operação.
+      log('consulta-online: fonte falhou', { fonte: fonte.nome, resultado: 'erro', detalhe: e instanceof Error ? e.message : 'erro desconhecido' });
     }
   }
 
   // Nenhuma fonte respondeu: não guarda "não encontrado", para poder tentar de novo depois.
-  if (!achado && respostas === 0) throw new FontesIndisponiveis('As fontes de pesquisa não responderam agora. Tente de novo mais tarde.');
+  if (!achado && responderam.length === 0) throw new FontesIndisponiveis('As fontes de pesquisa não responderam agora. Tente de novo mais tarde.');
 
+  // Cache negativo de 24 h só com fonte confiável vazia e sem falha de confiável.
+  // Caso contrário (só a aberta, ou confiável fora do ar), validade curta.
+  const negativoConfiavel = !achado && confiavelRespondeuVazio && !confiavelFalhou;
   const dados = {
     encontrado: !!achado,
     nome: achado?.nome ?? null,
@@ -217,9 +295,22 @@ export async function consultarCodigoOnline(
     preco_medio_centavos: achado?.preco_medio_centavos ?? null,
     imagem_url: achado?.imagem_url ?? null,
     fonte: achado?.fonte ?? null,
-    consultado_em: agora
+    consultado_em: agora,
+    cache_valido_ate: achado ? null : new Date(agora.getTime() + (negativoConfiavel ? VALIDADE_NAO_ACHADO_MS : VALIDADE_NAO_ACHADO_LIMITADO_MS))
   };
   await db.consultaCodigoOnline.upsert({ where: { codigo_barras: codigo }, create: { codigo_barras: codigo, ...dados }, update: dados });
 
-  return { encontrado: !!achado, produto: achado, do_cache: false };
+  const avisos = [
+    estado.aviso,
+    falharam.length ? `Não foi possível consultar: ${falharam.join(', ')}. O resultado pode estar incompleto.` : null
+  ].filter(Boolean);
+
+  return {
+    encontrado: !!achado,
+    produto: achado,
+    do_cache: false,
+    fontes_consultadas: responderam,
+    busca_limitada: estado.busca_limitada,
+    aviso: avisos.length ? avisos.join(' ') : null
+  };
 }

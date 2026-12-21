@@ -11,7 +11,7 @@ export interface DadosOnline {
   fonte: string;
 }
 
-type Resposta = { encontrado: boolean } & Partial<DadosOnline>;
+type Resposta = { encontrado: boolean; aviso?: string | null; busca_limitada?: boolean; fontes_consultadas?: string[] } & Partial<DadosOnline>;
 
 interface Props {
   /** Código que não foi encontrado no cadastro nem no catálogo. */
@@ -72,9 +72,11 @@ export function PesquisaOnline({ codigo, token, onUsar }: Props) {
 
   if (!resultado?.encontrado || !resultado.nome) {
     return (
-      <p role="status" className="p-2 rounded-md bg-surface-sunken text-meta text-ink-secondary">
-        A pesquisa na internet não encontrou este código. Cadastre o produto à mão.
-      </p>
+      <div role="status" className="p-2 rounded-md bg-surface-sunken text-meta text-ink-secondary flex flex-col gap-1">
+        <span>A pesquisa na internet não encontrou este código.</span>
+        {resultado?.aviso && <span>{resultado.aviso}</span>}
+        {!resultado?.aviso && <span>Cadastre o produto à mão ou vincule o código a um produto que você já tem.</span>}
+      </div>
     );
   }
 
@@ -94,6 +96,7 @@ export function PesquisaOnline({ codigo, token, onUsar }: Props) {
           Cadastrar com estes dados
         </button>
         <p className="text-meta text-ink-muted">Confira o nome e o preço antes de salvar: a informação vem de uma base pública.</p>
+        {resultado.aviso && <p className="text-meta text-ink-muted">{resultado.aviso}</p>}
       </div>
     </div>
   );
