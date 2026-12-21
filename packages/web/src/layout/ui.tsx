@@ -101,14 +101,27 @@ export function Situacao({ codigo }: { codigo: string }) {
   return <span className={`inline-block whitespace-nowrap text-meta font-semibold px-2 py-0.5 rounded-full ${TONS[s.tom]}`}>{s.texto}</span>;
 }
 
-export function EstadoCarregamento({ carregando, erro, vazio, mensagemVazio, children }: {
+export function EstadoCarregamento({ carregando, erro, vazio, mensagemVazio, aoTentarNovamente, children }: {
   carregando: boolean;
   erro: string | null;
   vazio: boolean;
   mensagemVazio: ReactNode;
+  /** Botão "Tentar de novo" no estado de erro (issue #4). */
+  aoTentarNovamente?: () => void;
   children: ReactNode;
 }) {
-  if (erro) return <p className="p-4 rounded-md bg-status-alert-bg text-status-alert">{erro}</p>;
+  if (erro) {
+    return (
+      <div className="p-4 rounded-md bg-status-alert-bg text-status-alert">
+        <p>{erro}</p>
+        {aoTentarNovamente && (
+          <button type="button" onClick={aoTentarNovamente} className="mt-2 min-h-touch-target px-4 rounded-md border border-current font-medium">
+            Tentar de novo
+          </button>
+        )}
+      </div>
+    );
+  }
   if (carregando && vazio) return <p className="p-6 text-center text-ink-secondary">Carregando…</p>;
   if (vazio) return <div className="p-8 text-center text-ink-secondary">{mensagemVazio}</div>;
   return <>{children}</>;

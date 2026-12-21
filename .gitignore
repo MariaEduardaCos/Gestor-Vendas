@@ -31,3 +31,9 @@ packages/server/.env.supabase
 .claude/skills/grilling
 .claude/skills/playwright-cli
 .claude/skills/sharp-edges
+
+# Duplicata de .agents/ (removida do versionamento em 21/12/2026; ver relatório de refatoração)
+.agent/
+# Transcript bruto de conversa com agente e artefatos de processo: fora do versionamento
+conversa/
+artefatos/

@@ -51,7 +51,7 @@ export function CatalogoModal({ marca, onClose, onAplicado }: Props) {
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
-  const [compartilhar, setCompartilhar] = useState(true);
+  const [compartilhar, setCompartilhar] = useState(false);
 
   const lerArquivo = (arquivo: File | undefined) => {
     if (!arquivo) return;

@@ -18,7 +18,7 @@ function situacaoEncomenda(e: EncomendaListagem): string {
 export function EncomendasPage() {
   const acoes = useAcoes();
   const [filtro, setFiltro] = useState<Filtro>('abertas');
-  const { dados, carregando, erro } = useApiGet<EncomendaListagem[]>('/encomendas');
+  const { dados, carregando, erro , recarregar } = useApiGet<EncomendaListagem[]>('/encomendas');
 
   const lista = (dados ?? []).filter((e) => {
     const s = situacaoEncomenda(e);
@@ -53,7 +53,7 @@ export function EncomendasPage() {
         />
       </div>
       <Cartao>
-        <EstadoCarregamento carregando={carregando} erro={erro} vazio={lista.length === 0} mensagemVazio="Nenhuma encomenda nesta situação.">
+        <EstadoCarregamento aoTentarNovamente={recarregar} carregando={carregando} erro={erro} vazio={lista.length === 0} mensagemVazio="Nenhuma encomenda nesta situação.">
           <Tabela
             linhas={lista}
             chave={(e) => e.id}

@@ -104,7 +104,22 @@ describe('Catálogo da marca: prévia e atualização dos produtos pelo ciclo', 
     expect(precoRuim.statusCode).toBe(400);
   });
 
+  it('compartilhar é opt-in: sem marcar, nada vai para a referência global', async () => {
+    const antes = await prisma.produtoReferencia.count();
+    const res = await app.inject({
+      method: 'POST', url: `/api/marcas/${marcaId}/catalogo`, headers: auth(tokenA),
+      payload: { ciclo: 'Ciclo 17/2026', itens: catalogo }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(await prisma.produtoReferencia.count()).toBe(antes);
+  });
+
   it('catálogo salvo vira referência compartilhada: outra revendedora da mesma marca vê e usa, sem dados da operação A', async () => {
+    const compartilhar = await app.inject({
+      method: 'POST', url: `/api/marcas/${marcaId}/catalogo`, headers: auth(tokenA),
+      payload: { ciclo: 'Ciclo 17/2026', itens: catalogo, compartilhar: true }
+    });
+    expect(compartilhar.statusCode).toBe(200);
     const marcaB = (await app.inject({ method: 'POST', url: '/api/marcas', headers: auth(tokenB), payload: { nome: 'NATURA', percentual_padrao: 25 } })).json().id;
 
     const marcasB = (await app.inject({ method: 'GET', url: '/api/marcas', headers: auth(tokenB) })).json();

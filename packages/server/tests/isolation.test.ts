@@ -198,7 +198,7 @@ describe('Multi-tenant Isolation and Operational Session Tests', () => {
     expect(body.operador_nome).toBe('Dona Sônia');
   });
 
-  it('deve permitir acesso a rota protegida com sessão válida via Cookie session_token', async () => {
+  it('não aceita sessão via cookie (fallback removido por segurança)', async () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/auth/session',
@@ -207,10 +207,7 @@ describe('Multi-tenant Isolation and Operational Session Tests', () => {
       }
     });
 
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.operacao_id).toBe(operacaoAId);
-    expect(body.operador_nome).toBe('Dona Sônia');
+    expect(response.statusCode).toBe(401);
   });
 
   it('deve registrar transação confirmada por "Dona Sônia" com operador_id, operador_nome e timestamp ISO-8601 UTC (NFR-003)', async () => {

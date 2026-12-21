@@ -42,8 +42,22 @@ export async function carregarCatalogosIniciais(db: PrismaClient, log: (msg: str
       porMarca.set(item.marca, linhas);
     }
     for (const [marca, linhas] of porMarca) {
-      const r = await carregarCatalogoOficial(db, marca, ciclo, [...linhas.values()]);
-      log(`Catálogo inicial: ${r.marca} · ${r.ciclo}: ${r.total} produtos`);
+      // Retry com espera crescente: banco ainda subindo no primeiro deploy não
+      // pode deixar a tela sem catálogo em silêncio (issue #4).
+      let ultimoErro: unknown;
+      for (let tentativa = 1; tentativa <= 3; tentativa++) {
+        try {
+          const r = await carregarCatalogoOficial(db, marca, ciclo, [...linhas.values()]);
+          log(`Catálogo inicial: ${r.marca} · ${r.ciclo}: ${r.total} produtos`);
+          ultimoErro = undefined;
+          break;
+        } catch (e) {
+          ultimoErro = e;
+          log(`Falha ao carregar catálogo inicial de ${marca} (tentativa ${tentativa}/3): ${(e as Error).message}`);
+          if (tentativa < 3) await new Promise((r) => setTimeout(r, tentativa * 2000));
+        }
+      }
+      if (ultimoErro) throw ultimoErro;
     }
   }
 }

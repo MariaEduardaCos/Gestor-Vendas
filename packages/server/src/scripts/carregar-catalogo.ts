@@ -26,7 +26,7 @@ async function principal() {
     process.exit(1);
   }
 
-  const { linhas, erros } = interpretarTextoCatalogo(readFileSync(arquivo, 'utf-8').replace(/^﻿/, ''));
+  const { linhas, erros } = interpretarTextoCatalogo(readFileSync(arquivo, 'utf-8').replace(/^\uFEFF/, ''));
   for (const e of erros) console.warn(`Linha ${e.linha} ignorada: ${e.motivo} (${e.conteudo})`);
   if (linhas.length === 0) {
     console.error('Nenhum produto válido na lista.');

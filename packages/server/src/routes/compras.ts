@@ -298,7 +298,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
       // Execução atômica da transação
       const compraId = gerarUuidV7();
 
-      const resultado = await (fastify.prisma as any).$transaction(async (tx: any) => {
+      const resultado = await (request.tenantPrisma as any).$transaction(async (tx: any) => {
         // Criar CompraMarca
         const compraCriada = await tx.compraMarca.create({
           data: {
@@ -856,7 +856,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       // 5. Transação Atômica de Atualização de Estoque, Compra e Idempotência (AD-3, AD-7, NFR-001)
-      const resultadoConferencia = await (fastify.prisma as any).$transaction(async (tx: any) => {
+      const resultadoConferencia = await (request.tenantPrisma as any).$transaction(async (tx: any) => {
         const movimentacoesRegistradas: any[] = [];
         const itensAtualizados: any[] = [];
 
@@ -1173,7 +1173,7 @@ export const comprasRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       // 4. Transação Atômica: cancelamento de saldo, sem baixa de estoque (AD-3), ajuste de conta de cliente e emissão de obrigação contábil (AD-5, FR-024)
-      const resultadoFalta = await (fastify.prisma as any).$transaction(async (tx: any) => {
+      const resultadoFalta = await (request.tenantPrisma as any).$transaction(async (tx: any) => {
         // A. Atualiza ItemCompraMarca
         await tx.itemCompraMarca.update({
           where: { id: itemCompra.id },

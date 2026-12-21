@@ -13,7 +13,7 @@ const somenteNumeros = (v: string) => v.replace(/\D/g, '').slice(0, 8);
 
 /** Usuário e PIN de quem está conectada. Quem já tem PIN confirma o atual antes de mudar. */
 function CartaoAcesso() {
-  const { sessao, token, atualizarSessao, sair } = useSessao();
+  const { sessao, token, atualizarSessao, trocarToken, sair } = useSessao();
   const { avisar } = useAcoes();
   const possuiPin = !!sessao?.possui_pin;
   const [usuario, setUsuario] = useState(sessao?.usuario ?? '');
@@ -34,7 +34,7 @@ function CartaoAcesso() {
     }
     setSalvando(true);
     try {
-      await apiFetch('/auth/acesso', token, {
+      const resposta = await apiFetch<{ token?: string }>('/auth/acesso', token, {
         method: 'PUT',
         body: JSON.stringify({ usuario: usuario.trim().toLowerCase(), pin_atual: pinAtual || undefined, pin_novo: pinNovo || undefined })
       });
@@ -43,6 +43,7 @@ function CartaoAcesso() {
       } catch {
         /* sem armazenamento */
       }
+      if (resposta?.token) trocarToken(resposta.token);
       setPinAtual('');
       setPinNovo('');
       setConfirma('');

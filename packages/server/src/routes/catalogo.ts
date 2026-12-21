@@ -78,7 +78,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
     { preHandler: fastify.requireSession },
     async (request, reply) => {
       const session = request.session!;
-      const { ciclo, itens, simular, compartilhar = true } = request.body || ({} as ImportarCatalogoBody);
+      const { ciclo, itens, simular, compartilhar = false } = request.body || ({} as ImportarCatalogoBody);
       const cicloLimpo = (ciclo ?? '').trim();
 
       const invalido = (detalhe: string) =>
@@ -140,7 +140,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
       const porId = new Map(existentes.map((p) => [p.id, p]));
       const agora = new Date();
 
-      await fastify.prisma.$transaction(async (tx) => {
+      await request.tenantPrisma.$transaction(async (tx) => {
         for (const acao of acoes) {
           const { linha } = acao;
           if (acao.tipo === 'CRIAR') {

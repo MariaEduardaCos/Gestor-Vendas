@@ -77,7 +77,7 @@ export class PareamentoHub {
     operador_nome: string,
     ttlMs: number = PAREAMENTO_TTL_PADRAO_MS
   ): SessaoPareamentoDTO {
-    let sessao = this.sessoes.get(tokenOuOperacaoId);
+    const sessao = this.sessoes.get(tokenOuOperacaoId);
     const agora = Date.now();
 
     // Se a sessão existir e pertencer à MESMA operação do operador autenticado (isolamento estrito AD-1, AD-6)
