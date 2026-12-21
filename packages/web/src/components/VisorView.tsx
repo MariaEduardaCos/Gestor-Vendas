@@ -121,10 +121,15 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
 
   const usarSugestao = async (s: SugestaoCompartilhada) => {
     try {
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
-      // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar
-      const res = await fetch(`/api/catalogo/sugestoes/${s.referencia_id}/usar`, { method: 'POST', headers });
+      // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar.
+      // O código bipado vai junto para ficar guardado no produto (a referência vem sem EAN).
+      const res = await fetch(`/api/catalogo/sugestoes/${s.referencia_id}/usar`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ codigo: codigoNaoCadastrado })
+      });
       const corpo = await res.json();
       if (!res.ok) throw new Error(corpo?.detail || 'Não foi possível cadastrar o produto.');
       setSugestao(null);

@@ -14,7 +14,7 @@ import type { PrismaClient } from '@prisma/client';
 import { imagemSegura } from '../services/consulta-online.js';
 import { listarSugestoes, usarReferencia, ReferenciaNaoEncontrada } from '../services/catalogo-virtual.js';
 import { acharReferenciaExistente } from '../services/catalogo-oficial.js';
-import { sincronizarCodigosDoEspelho } from '../services/produto-codigos.js';
+import { ErroCodigoProduto, sincronizarCodigosDoEspelho } from '../services/produto-codigos.js';
 
 interface ImportarCatalogoBody {
   ciclo: string;
@@ -51,7 +51,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
   );
 
   // POST /api/catalogo/sugestoes/:id/usar — traz o item do catálogo para a conta (ou devolve o que ela já tem)
-  fastify.post<{ Params: { id: string } }>(
+  fastify.post<{ Params: { id: string }; Body: { codigo?: string } }>(
     '/api/catalogo/sugestoes/:id/usar',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
@@ -60,10 +60,15 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
         const { produto, criado } = await usarReferencia(
           fastify.prisma,
           { operacaoId: session.operacaoId, operadorId: session.operadorId, operadorNome: session.operadorNome },
-          request.params.id
+          request.params.id,
+          // Código bipado/digitado que levou à sugestão: fica guardado no produto.
+          request.body?.codigo
         );
         return reply.status(criado ? 201 : 200).send(produto);
       } catch (e) {
+        if (e instanceof ErroCodigoProduto) {
+          return reply.status(e.status).type('application/problem+json').send(createProblemDetails(e.status, e.tipo, e.titulo, e.message));
+        }
         if (e instanceof ReferenciaNaoEncontrada) {
           return reply.status(404).type('application/problem+json').send(
             createProblemDetails(404, 'NOT_FOUND', 'Produto fora do catálogo', e.message)

@@ -110,7 +110,11 @@ export function BipadorProdutos({ produtos, onProduto, onProdutoCadastrado }: Pr
   const usarSugestao = async (s: Sugestao) => {
     try {
       // O servidor reaproveita o produto se ela já o tiver e adiciona a marca se faltar
-      const produto = await apiFetch<ProdutoDTO>(`/catalogo/sugestoes/${s.referencia_id}/usar`, token, { method: 'POST' });
+      const produto = await apiFetch<ProdutoDTO>(`/catalogo/sugestoes/${s.referencia_id}/usar`, token, {
+        method: 'POST',
+        // Sem enviar o código bipado, ele não ficava guardado no produto.
+        body: JSON.stringify({ codigo: codigoDesconhecido })
+      });
       setSugestao(null);
       setCodigoDesconhecido(null);
       setMensagem({ texto: `Cadastrado: ${produto.nome}`, tom: 'ok' });
