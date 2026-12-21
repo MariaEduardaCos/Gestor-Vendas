@@ -39,6 +39,7 @@ export function EstoquePage() {
 
   const [escolhendoProduto, setEscolhendoProduto] = useState(false);
   const [cadastroManual, setCadastroManual] = useState(false);
+  const [codigoManual, setCodigoManual] = useState('');
   const [paraAdicionar, setParaAdicionar] = useState<ProdutoParaEstoque | null>(null);
   const [paraCorrigir, setParaCorrigir] = useState<EstoqueLinha | null>(null);
 
@@ -156,8 +157,9 @@ export function EstoquePage() {
             custo_centavos: produto.custo_centavos
           });
         }}
-        onCriarManual={() => {
+        onCriarManual={(termo) => {
           setEscolhendoProduto(false);
+          setCodigoManual(termo);
           setCadastroManual(true);
         }}
       />
@@ -165,6 +167,7 @@ export function EstoquePage() {
       <ProdutoModal
         isOpen={cadastroManual}
         produtoParaEditar={null}
+        codigoPrePreenchido={codigoManual || undefined}
         onClose={() => setCadastroManual(false)}
         sessionToken={token ?? undefined}
         onProdutoSalvo={(produto) => {

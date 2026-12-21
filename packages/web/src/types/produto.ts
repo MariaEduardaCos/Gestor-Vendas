@@ -68,6 +68,8 @@ export interface SugestaoCatalogoDTO {
 
 export interface SugestoesCatalogoDTO {
   itens: SugestaoCatalogoDTO[];
+  /** Produtos que ela já tem na conta e casam com a busca (código ou nome). */
+  seus_produtos?: ProdutoDTO[];
   total: number;
   pagina: number;
   limite: number;

@@ -165,11 +165,24 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
   const marcas = porMarca.map((m) => ({ id: m.marca.id, nome: m.marca.nome, produtos: m.produtos }));
 
   const escolhidas = porMarca.filter((m) => m.produtos > 0 && (!opcoes.marcaId || m.marca.id === opcoes.marcaId));
-  if (escolhidas.length === 0) return { itens: [], total: 0, pagina, limite, tem_mais: false, marcas };
 
-  const busca = opcoes.q?.trim() ? filtroBusca(opcoes.q.trim()) : null;
+  // Produtos que ela já tem na conta e casam com a busca (código ou nome): a tela
+  // precisa mostrar "já está no seu estoque" em vez de "nada no catálogo" quando o
+  // código existe na conta mas não está na campanha atual do catálogo de referência.
+  const termo = opcoes.q?.trim() ?? '';
+  const seusProdutos = termo ? await buscarProdutosDaConta(db, operacaoId, termo, opcoes.marcaId) : [];
+
+  if (escolhidas.length === 0) return { itens: [], seus_produtos: seusProdutos, total: 0, pagina, limite, tem_mais: false, marcas };
+
+  const busca = termo ? filtroBusca(termo) : null;
+  // Busca por código exato procura em todos os ciclos, não só na campanha atual:
+  // código da revista de ciclo anterior continua identificando o produto.
+  const buscaPorCodigo = termo ? classificarCodigo(termo).tipo !== 'TEXTO' : false;
+  const filtroMarcas: Prisma.ProdutoReferenciaWhereInput = buscaPorCodigo
+    ? { marca_chave: { in: escolhidas.map((m) => m.marca.chave) } }
+    : { OR: escolhidas.map((m) => m.filtro) };
   const where: Prisma.ProdutoReferenciaWhereInput = {
-    AND: [{ OR: escolhidas.map((m) => m.filtro) }, ...(busca ? [busca] : [])]
+    AND: [filtroMarcas, ...(busca ? [busca] : [])]
   };
 
   const [total, refs] = await Promise.all([
@@ -208,7 +221,39 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
     };
   });
 
-  return { itens, total, pagina, limite, tem_mais: pagina * limite < total, marcas };
+  return { itens, seus_produtos: seusProdutos, total, pagina, limite, tem_mais: pagina * limite < total, marcas };
+}
+
+/** Produtos da própria conta que casam com o termo: qualquer código guardado ou o nome. */
+async function buscarProdutosDaConta(db: Db, operacaoId: string, termo: string, marcaId?: string) {
+  const c = classificarCodigo(termo);
+  const porCodigo: Prisma.ProdutoWhereInput[] =
+    c.tipo === 'BARRAS'
+      ? [
+          { codigo_barras: { in: variantesCodigoBarras(c.valor) } },
+          { codigos: { some: { operacao_id: operacaoId, tipo: 'EAN', valor: { in: variantesCodigoBarras(c.valor) } } } }
+        ]
+      : c.tipo === 'REVISTA'
+        ? [
+            { codigo_revista: c.valor },
+            { codigos: { some: { operacao_id: operacaoId, tipo: 'REVISTA', valor: c.valor } } }
+          ]
+        : [
+            { codigos: { some: { operacao_id: operacaoId, valor: { equals: c.valor, mode: 'insensitive' as const } } } },
+            { nome: { contains: c.valor, mode: 'insensitive' as const } },
+            { variante: { contains: c.valor, mode: 'insensitive' as const } }
+          ];
+  const produtos = await db.produto.findMany({
+    where: {
+      operacao_id: operacaoId,
+      ...(marcaId ? { marca_id: marcaId } : {}),
+      OR: porCodigo
+    },
+    include: { marca: true, itens_estoque: true, codigos: true },
+    orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+    take: 10
+  });
+  return produtos.map((p) => produtoParaDTO(p));
 }
 
 export interface SessaoUso {
