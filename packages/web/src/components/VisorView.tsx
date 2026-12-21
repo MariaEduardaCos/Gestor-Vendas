@@ -145,10 +145,10 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
   };
 
   return (
-    <div className="flex flex-col gap-4 pb-6">
+    <div className="flex flex-col gap-4 pb-6 min-w-0">
       {/* Cabeçalho da Tela com Alternador entre Leitor Local e Celular Remoto */}
-      <div className="bg-surface-raised border border-border-hairline rounded-lg p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="bg-surface-raised border border-border-hairline rounded-lg p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3 overflow-hidden">
+        <div className="min-w-0">
           <h2 className="text-title-lg font-bold text-ink-primary">Leitor / Visor de Produtos</h2>
           <p className="text-body-md text-ink-secondary">
             {modoLeitura === 'LOCAL'
@@ -158,7 +158,7 @@ export function VisorView({ sessionToken, onSelecionarProdutoParaFluxo }: VisorV
         </div>
 
         {/* Alternador de Modo de Leitura (Local vs Pareado) */}
-        <div className="flex items-center gap-1 bg-surface-sunken p-1 rounded-lg border border-border-hairline shrink-0">
+        <div className="flex flex-wrap items-center gap-1 bg-surface-sunken p-1 rounded-lg border border-border-hairline shrink-0">
           <button
             type="button"
             onClick={() => setModoLeitura('LOCAL')}

@@ -11,6 +11,12 @@ body {
   background-color: #FBF9F6;
   color: #1F1E1C;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  overflow-x: clip;
+}
+
+:focus-visible {
+  outline: 2px solid #BD5338;
+  outline-offset: 2px;
 }
 
 @keyframes fadeIn {

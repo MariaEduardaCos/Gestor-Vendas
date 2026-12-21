@@ -631,13 +631,13 @@ export function VendaModal({
         </form>
 
         {/* Rodapé / Ações com Alvo de Toque >= 48px */}
-        <div className="p-4 sm:p-5 border-t border-border bg-surface-subtle flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 border-t border-border bg-surface-subtle flex flex-col sm:flex-row sm:flex-wrap items-center justify-between gap-3">
           <div className="w-full sm:w-auto text-left">
             <span className="text-xs text-text-secondary block">Total da Venda:</span>
             <span className="text-lg font-bold text-text-primary">{formatarMoeda(totalCentavos)}</span>
           </div>
 
-          <div className="w-full sm:w-auto flex items-center gap-3">
+          <div className="w-full sm:w-auto flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onClose}

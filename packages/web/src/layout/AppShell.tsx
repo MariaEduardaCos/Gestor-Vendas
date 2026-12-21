@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Search, WifiOff } from 'lucide-react';
 import { Icone, type NomeIcone } from './Icone';
 import { useSessao } from '../app/SessaoContext';
 import { useAcoes } from '../app/AcoesContext';
@@ -67,12 +67,24 @@ export function AppShell() {
   const { pathname } = useLocation();
   const [menuMaisAberto, setMenuMaisAberto] = useState(false);
   const [buscaRapidaAberta, setBuscaRapidaAberta] = useState(false);
+  const [offline, setOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
+
+  useEffect(() => {
+    const aoFicarOffline = () => setOffline(true);
+    const aoVoltarOnline = () => setOffline(false);
+    window.addEventListener('offline', aoFicarOffline);
+    window.addEventListener('online', aoVoltarOnline);
+    return () => {
+      window.removeEventListener('offline', aoFicarOffline);
+      window.removeEventListener('online', aoVoltarOnline);
+    };
+  }, []);
 
   const paginaAtual = TODOS.find((i) => (i.para === '/' ? pathname === '/' : pathname.startsWith(i.para)));
   const nomeOperador = sessao?.operador_nome ?? '…';
 
   return (
-    <div className="min-h-screen bg-surface-base text-ink-primary lg:flex">
+    <div className="min-h-screen bg-surface-base text-ink-primary lg:flex overflow-x-clip">
       {/* Menu lateral — computador */}
       <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 h-screen sticky top-0 bg-surface-raised border-r border-border-hairline">
         <div className="px-5 py-5 border-b border-border-hairline">
@@ -138,7 +150,17 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-8 py-5 lg:py-8 pb-28 lg:pb-8">
+        {offline && (
+          <div
+            role="status"
+            className="bg-status-reserved-bg border-b border-status-reserved/40 px-4 lg:px-8 py-2.5 text-meta font-semibold text-status-reserved flex items-center gap-2"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>Você está sem internet no momento. Não se preocupe: nenhuma cobrança ou entrega será duplicada.</span>
+          </div>
+        )}
+
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-8 py-5 lg:py-8 pb-28 lg:pb-8 min-w-0">
           <Outlet />
         </main>
       </div>

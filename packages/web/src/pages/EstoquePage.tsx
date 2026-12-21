@@ -83,7 +83,7 @@ export function EstoquePage() {
             placeholder="Buscar por nome, marca ou código"
             className="w-full md:max-w-md min-h-touch-target px-3 mb-4 rounded-md border border-border-strong bg-surface-raised text-body-md"
           />
-          <Cartao>
+          <Cartao className="overflow-hidden">
             <EstadoCarregamento aoTentarNovamente={recarregar}
               carregando={carregando}
               erro={erro}
@@ -96,7 +96,7 @@ export function EstoquePage() {
             >
               <ul className="divide-y divide-border-hairline">
                 {lista.map((e) => (
-                  <li key={e.id} className="p-3 md:p-4 flex flex-col md:flex-row md:items-center gap-3">
+                  <li key={e.id} className="p-3 md:p-4 flex flex-col xl:flex-row xl:items-center gap-3">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
                       <FotoProduto url={e.produto_imagem_url} />
                       <div className="min-w-0">
@@ -110,18 +110,18 @@ export function EstoquePage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between md:justify-end gap-1 md:gap-3">
+                    <div className="flex flex-wrap items-center justify-between xl:justify-end gap-1 md:gap-3">
                       <Contador valor={e.presentes} rotulo="em casa" cor="text-ink-primary" />
                       <Contador valor={e.reservados} rotulo="de clientes" cor="text-status-reserved" />
                       <Contador valor={e.pronta_entrega} rotulo="livres" cor="text-status-available" />
                       <Contador valor={e.aguardando_fabrica} rotulo="a chegar" cor="text-status-waiting" />
                     </div>
 
-                    <div className="flex gap-2 md:w-auto">
+                    <div className="flex flex-wrap gap-2 xl:w-auto shrink-0">
                       <button
                         type="button"
                         onClick={() => setParaAdicionar(paraProduto(e))}
-                        className="flex-1 md:flex-none min-h-touch-target px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong"
+                        className="flex-1 sm:flex-none min-h-touch-target px-3 rounded-md bg-brand-primary hover:bg-brand-hover text-ink-inverse text-label-strong whitespace-nowrap"
                         aria-label={`Adicionar unidades de ${e.produto_nome}`}
                       >
                         + Unidades
@@ -129,7 +129,7 @@ export function EstoquePage() {
                       <button
                         type="button"
                         onClick={() => setParaCorrigir(e)}
-                        className="flex-1 md:flex-none min-h-touch-target px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-ink-primary text-label-strong"
+                        className="flex-1 sm:flex-none min-h-touch-target px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-ink-primary text-label-strong whitespace-nowrap"
                       >
                         Corrigir
                       </button>

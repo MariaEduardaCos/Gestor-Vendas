@@ -6,6 +6,7 @@ import { MarcasModal } from './MarcasModal';
 import { EstoqueInicialModal } from './EstoqueInicialModal';
 import { NovoProdutoModal } from './NovoProdutoModal';
 import { AdicionarEstoqueModal } from './AdicionarEstoqueModal';
+import { ConfirmDialog } from './ui/confirm-dialog';
 
 interface ProdutosViewProps {
   sessionToken?: string;
@@ -27,6 +28,8 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
   const [produtoParaEstoque, setProdutoParaEstoque] = useState<ProdutoDTO | null>(null);
   const [novoProdutoAberto, setNovoProdutoAberto] = useState(false);
   const [produtoParaAdicionar, setProdutoParaAdicionar] = useState<ProdutoDTO | null>(null);
+  const [produtoParaExcluir, setProdutoParaExcluir] = useState<ProdutoDTO | null>(null);
+  const [excluindoProduto, setExcluindoProduto] = useState(false);
 
   // Carrega produtos do catálogo
   const carregarProdutos = async (termo = '') => {
@@ -90,19 +93,21 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
     carregarProdutos(busca);
   };
 
-  const handleExcluirProduto = async (produto: ProdutoDTO) => {
-    const nomeExibicao = `${produto.nome}${produto.variante ? ` (${produto.variante})` : ''}`;
-    if (!window.confirm(`Deseja realmente remover o produto "${nomeExibicao}" do seu catálogo?`)) {
-      return;
-    }
+  const handleExcluirProduto = (produto: ProdutoDTO) => {
+    setProdutoParaExcluir(produto);
+  };
 
+  const confirmarExclusaoProduto = async () => {
+    if (!produtoParaExcluir) return;
+    setExcluindoProduto(true);
+    setErro(null);
     try {
       const headers: Record<string, string> = {};
       if (sessionToken) {
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
 
-      const res = await fetch(`/api/produtos/${produto.id}`, {
+      const res = await fetch(`/api/produtos/${produtoParaExcluir.id}`, {
         method: 'DELETE',
         headers
       });
@@ -112,29 +117,33 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
         throw new Error(errJson?.detail || 'Erro ao excluir produto.');
       }
 
+      setProdutoParaExcluir(null);
       carregarProdutos(busca);
     } catch (err: any) {
-      alert(err.message || 'Não foi possível excluir o produto.');
+      setErro(err.message || 'Não foi possível excluir o produto.');
+      setProdutoParaExcluir(null);
+    } finally {
+      setExcluindoProduto(false);
     }
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 min-w-0">
       {/* Barra Superior de Ações do Catálogo */}
-      <div className="bg-surface-raised border border-border-hairline rounded-lg p-4 shadow-sm flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div>
+      <div className="bg-surface-raised border border-border-hairline rounded-lg p-4 shadow-sm flex flex-col gap-3 overflow-hidden">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
+          <div className="min-w-0">
             <h2 className="text-title-lg font-bold text-ink-primary">Catálogo de Produtos</h2>
             <p className="text-meta text-ink-secondary">
               Gerencie seus produtos, variantes e precificação com proveniência de custo.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
             <button
               type="button"
               onClick={() => setMarcasModalAberto(true)}
-              className="flex-1 sm:flex-none min-h-touch-target px-4 bg-surface-base hover:bg-surface-sunken border border-border-strong text-ink-primary font-semibold text-label-strong rounded-md flex items-center justify-center gap-2 shadow-sm transition-colors"
+              className="flex-1 sm:flex-none min-h-touch-target px-4 bg-surface-base hover:bg-surface-sunken border border-border-strong text-ink-primary font-semibold text-label-strong rounded-md flex items-center justify-center gap-2 shadow-sm transition-colors whitespace-nowrap"
             >
               <span>🏷️</span> Marcas & Percentuais
             </button>
@@ -142,7 +151,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
             <button
               type="button"
               onClick={() => setNovoProdutoAberto(true)}
-              className="flex-1 sm:flex-none min-h-touch-target px-4 bg-brand-primary hover:bg-brand-hover text-ink-inverse font-bold text-label-strong rounded-md flex items-center justify-center gap-2 shadow-sm transition-colors"
+              className="flex-1 sm:flex-none min-h-touch-target px-4 bg-brand-primary hover:bg-brand-hover text-ink-inverse font-bold text-label-strong rounded-md flex items-center justify-center gap-2 shadow-sm transition-colors whitespace-nowrap"
             >
               <span>+</span> Novo Produto
             </button>
@@ -150,7 +159,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
         </div>
 
         {/* Campo de Busca Rápida */}
-        <form onSubmit={handleBuscar} className="flex gap-2">
+        <form onSubmit={handleBuscar} className="flex flex-wrap sm:flex-nowrap gap-2">
           <input
             type="search"
             value={busca}
@@ -161,11 +170,11 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
               }
             }}
             placeholder="Buscar por nome, variante ou código de barras..."
-            className="flex-1 min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-base text-ink-primary text-body-md focus:outline-brand-primary"
+            className="flex-1 min-w-0 min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-base text-ink-primary text-body-md focus:outline-brand-primary"
           />
           <button
             type="submit"
-            className="min-h-touch-target px-4 bg-surface-raised border border-border-strong text-ink-primary font-semibold rounded-md hover:bg-surface-sunken"
+            className="min-h-touch-target px-4 bg-surface-raised border border-border-strong text-ink-primary font-semibold rounded-md hover:bg-surface-sunken shrink-0"
           >
             Buscar
           </button>
@@ -210,7 +219,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
             return (
               <div
                 key={p.id}
-                className="bg-surface-raised border border-border-hairline rounded-lg p-4 shadow-sm flex flex-col gap-2 hover:border-brand-primary/40 transition-colors"
+                className="bg-surface-raised border border-border-hairline rounded-lg p-4 shadow-sm flex flex-col gap-2 hover:border-brand-primary/40 transition-colors overflow-hidden"
               >
                 {/* Topo do Card: Marca e Nome */}
                 <div className="flex items-start justify-between gap-2">
@@ -290,8 +299,8 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                 {(() => {
                   const est = estoqueMap[p.id];
                   return (
-                    <div className="py-2 px-3 bg-surface-base/80 border border-border-hairline rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 my-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="py-2.5 px-3 bg-surface-base/80 border border-border-hairline rounded-md flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 my-1">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         <span className="text-meta font-semibold text-ink-secondary mr-1">Estoque:</span>
                         <span
                           className="inline-flex items-center gap-1 bg-status-available-bg text-status-available border border-status-available/20 text-xs font-bold px-2.5 py-0.5 rounded-full"
@@ -323,11 +332,11 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                         </span>
                       </div>
 
-                      <div className="flex gap-2 w-full sm:w-auto">
+                      <div className="flex flex-wrap gap-2 w-full xl:w-auto shrink-0">
                         <button
                           type="button"
                           onClick={() => setProdutoParaAdicionar(p)}
-                          className="flex-1 sm:flex-none min-h-touch-target px-3.5 py-1.5 bg-brand-primary hover:bg-brand-hover text-ink-inverse font-semibold text-meta rounded-md flex items-center justify-center gap-1.5 shadow-2xs transition-colors"
+                          className="flex-1 sm:flex-none min-h-touch-target px-3.5 py-1.5 bg-brand-primary hover:bg-brand-hover text-ink-inverse font-semibold text-meta rounded-md flex items-center justify-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap"
                           title="Somar unidades que chegaram"
                         >
                           <span aria-hidden>+</span>
@@ -340,7 +349,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                               setProdutoParaEstoque(p);
                               setEstoqueModalAberto(true);
                             }}
-                            className="flex-1 sm:flex-none min-h-touch-target px-3.5 py-1.5 bg-surface-raised hover:bg-surface-sunken border border-border-strong text-ink-primary font-semibold text-meta rounded-md flex items-center justify-center shadow-2xs transition-colors"
+                            className="flex-1 sm:flex-none min-h-touch-target px-3.5 py-1.5 bg-surface-raised hover:bg-surface-sunken border border-border-strong text-ink-primary font-semibold text-meta rounded-md flex items-center justify-center shadow-2xs transition-colors whitespace-nowrap"
                             title="Contou e deu diferente? Corrija aqui"
                           >
                             Corrigir contagem
@@ -458,6 +467,17 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
           carregarProdutos(busca);
         }}
         sessionToken={sessionToken}
+      />
+
+      <ConfirmDialog
+        open={!!produtoParaExcluir}
+        titulo="Remover produto do catálogo?"
+        descricao={`Deseja realmente remover "${produtoParaExcluir?.nome ?? ''}${produtoParaExcluir?.variante ? ` (${produtoParaExcluir.variante})` : ''}" do seu catálogo?`}
+        rotuloConfirmar="Sim, remover produto"
+        destrutivo
+        carregando={excluindoProduto}
+        onConfirmar={() => void confirmarExclusaoProduto()}
+        onCancelar={() => setProdutoParaExcluir(null)}
       />
     </div>
   );
