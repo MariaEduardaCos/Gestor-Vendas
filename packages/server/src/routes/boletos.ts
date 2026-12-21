@@ -335,7 +335,13 @@ export const boletosRoutes: FastifyPluginAsync = async (fastify) => {
       .map((campo) => {
         const antes = (existente as any)[campo];
         const depois = (boleto as any)[campo];
-        const fmt = (x: unknown) => (x instanceof Date ? dataIso(x) : String(x ?? '—'));
+        // Linha digitável nunca inteira na auditoria (sai na cópia JSON e na tela de auditoria).
+        const fmt = (x: unknown) =>
+          campo === 'linha_digitavel' && x
+            ? `••••${String(x).replace(/\D/g, '').slice(-4)}`
+            : x instanceof Date
+              ? dataIso(x)
+              : String(x ?? '—');
         return fmt(antes) === fmt(depois) ? null : `${campo}: ${fmt(antes)} → ${fmt(depois)}`;
       })
       .filter(Boolean);

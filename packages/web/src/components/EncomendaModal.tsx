@@ -223,7 +223,7 @@ export function EncomendaModal({
         <div className="px-4 py-2.5 bg-status-waiting-bg border-b border-border-hairline text-status-waiting flex items-start gap-2.5">
           <span className="text-title-md leading-none mt-0.5">📦</span>
           <p className="text-meta leading-snug">
-            Esta anotação gera a conta da cliente aguardando a fábrica. Seu estoque na estante{' '}
+            Esta anotação gera a conta da cliente aguardando a marca. Seu estoque na estante{' '}
             <strong>não é alterado agora</strong> — a entrada só acontece quando você abrir a caixa recebida.
           </p>
         </div>

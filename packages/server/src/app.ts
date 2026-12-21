@@ -25,6 +25,7 @@ import { cobrancaRoutes } from './routes/cobranca.js';
 import { exportacaoRoutes } from './routes/exportacao.js';
 import { boletosRoutes } from './routes/boletos.js';
 import { validadesRoutes } from './routes/validades.js';
+import { financeiroRoutes } from './routes/financeiro.js';
 import type { Buscador } from './services/consulta-online.js';
 
 export interface BuildAppOptions {
@@ -74,6 +75,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(exportacaoRoutes);
   app.register(boletosRoutes);
   app.register(validadesRoutes);
+  app.register(financeiroRoutes);
 
   // Global Error Handler conforme RFC 7807
   app.setErrorHandler((error: FastifyError | Error, request, reply) => {

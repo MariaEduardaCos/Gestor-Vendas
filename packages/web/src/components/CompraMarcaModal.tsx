@@ -331,7 +331,7 @@ export function CompraMarcaModal({
         <div className="p-4 border-b border-border-hairline bg-surface-base flex items-center justify-between sticky top-0 z-10">
           <div>
             <h2 id="compra-marca-title" className="text-title-lg font-bold text-ink-primary flex items-center gap-2">
-              <span>🛒</span> Fechar Compra com a Marca (Fábrica)
+              <span>🛒</span> Fechar Compra com a Marca
             </h2>
             <p className="text-meta text-ink-secondary">
               Gera o espelho consolidado para digitação no site da marca e separa clientes de pronta-entrega.
@@ -451,7 +451,7 @@ export function CompraMarcaModal({
                   </p>
                 ) : pendencias.length === 0 ? (
                   <p className="text-body-sm text-ink-muted p-3 bg-surface-sunken rounded-lg italic">
-                    Nenhuma cliente com encomenda pendente de fábrica para esta marca no momento. Você ainda pode registrar itens para sua pronta-entrega abaixo!
+                    Nenhuma cliente com encomenda aguardando a marca para esta marca no momento. Você ainda pode registrar itens para sua pronta-entrega abaixo!
                   </p>
                 ) : (
                   <div className="border border-border-hairline rounded-lg divide-y divide-border-hairline max-h-48 overflow-y-auto bg-surface-raised">
@@ -618,7 +618,7 @@ export function CompraMarcaModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-meta text-ink-secondary font-medium">
-                    Número do Pedido da Fábrica (opcional):
+                    Número do Pedido da Marca (opcional):
                   </label>
                   <input
                     type="text"

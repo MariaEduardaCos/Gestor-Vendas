@@ -18,6 +18,9 @@ export function HojePage() {
   const compras = useApiGet<CompraListagem[]>('/compras-marca');
   const estoque = useApiGet<EstoqueLinha[]>('/estoque');
   const marcas = useApiGet<unknown[]>('/marcas');
+  const cobertura = useApiGet<{ cobre: boolean; falta_centavos: number; sobra_centavos: number; total_a_pagar_centavos: number }>(
+    '/financeiro/cobertura?janela=7'
+  );
 
   const listaContas = contas.dados ?? [];
   const emAberto = listaContas.filter((c) => c.status !== 'QUITADA' && saldoConta(c) > 0);
@@ -77,6 +80,28 @@ export function HojePage() {
         <Indicador rotulo="Pedidos a chegar" valor={pedidosAbertos.length} detalhe="caixas das marcas" tom="aguardando" onClick={() => navegar('/pedidos')} />
         <Indicador rotulo="Sem pronta-entrega" valor={semProntaEntrega.length} detalhe="produtos zerados" onClick={() => navegar('/estoque')} />
       </div>
+
+      {cobertura.dados && cobertura.dados.total_a_pagar_centavos > 0 && (
+        <button
+          type="button"
+          onClick={() => navegar('/financeiro')}
+          className={`text-left p-4 rounded-lg border flex items-center gap-3 ${
+            cobertura.dados.cobre ? 'border-border-hairline bg-surface-raised' : 'border-status-alert bg-status-alert-bg'
+          }`}
+        >
+          <span className="flex-1">
+            <span className="block font-bold">
+              {cobertura.dados.cobre
+                ? `Os próximos 7 dias estão cobertos${cobertura.dados.sobra_centavos > 0 ? `, com sobra de ${formatarReais(cobertura.dados.sobra_centavos)}` : ''}`
+                : `Faltam ${formatarReais(cobertura.dados.falta_centavos)} para os boletos dos próximos 7 dias`}
+            </span>
+            <span className="block text-meta text-ink-secondary">
+              Conta sem o caixa que você tem em mãos e com o recebimento previsto das clientes. Ver a cobertura completa
+            </span>
+          </span>
+          <Icone nome="seta" />
+        </button>
+      )}
 
       <CartaoValidades onVerEstoque={() => navegar('/estoque')} />
 
