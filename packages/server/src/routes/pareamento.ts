@@ -20,6 +20,12 @@ interface PareamentoWsQuery {
   ponta?: string;
 }
 
+/** TTL do pareamento é decisão do servidor: no máximo 15 minutos, nunca o que o cliente pedir. */
+function limitarTtl(ttlMs: unknown): number | undefined {
+  if (typeof ttlMs !== 'number' || !Number.isFinite(ttlMs)) return undefined;
+  return Math.min(15 * 60_000, Math.max(1, Math.trunc(ttlMs)));
+}
+
 export const pareamentoRoutes: FastifyPluginAsync = async (fastify) => {
   /**
    * POST /api/pareamento/criar
@@ -33,7 +39,7 @@ export const pareamentoRoutes: FastifyPluginAsync = async (fastify) => {
     },
     async (request, reply) => {
       const session = request.session!;
-      const ttlMs = request.body?.ttlMs;
+      const ttlMs = limitarTtl(request.body?.ttlMs);
 
       const sessaoDto = pareamentoHub.criarSessao(
         session.operacaoId,
@@ -65,7 +71,7 @@ export const pareamentoRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const session = request.session!;
       const token = request.body?.token || '';
-      const ttlMs = request.body?.ttlMs;
+      const ttlMs = limitarTtl(request.body?.ttlMs);
 
       const sessaoDto = pareamentoHub.renovarSessao(
         token,

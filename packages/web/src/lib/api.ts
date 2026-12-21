@@ -13,7 +13,13 @@ export async function apiFetch<T>(path: string, token: string | null, init: Requ
   if (token) headers['Authorization'] = `Bearer ${token}`;
   if (init.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(path.startsWith('/api') ? path : `/api${path}`, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(path.startsWith('/api') ? path : `/api${path}`, { ...init, headers });
+  } catch {
+    // Sem rede/servidor fora do ar: mensagem em português, não "Failed to fetch" (issue #4).
+    throw new ApiError('Sem conexão com o servidor. Verifique sua internet e tente de novo.', 0);
+  }
   if (!res.ok) {
     const corpo = await res.json().catch(() => null);
     throw new ApiError(corpo?.detail || corpo?.title || 'Não foi possível concluir a operação.', res.status);

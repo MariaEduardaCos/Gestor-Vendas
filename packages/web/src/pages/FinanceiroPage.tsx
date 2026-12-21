@@ -3,6 +3,8 @@ import { useApiGet, formatarReais } from '../lib/api';
 import { CabecalhoPagina, Cartao, Indicador } from '../layout/ui';
 import type { ResumoFinanceiro } from '../types/gestao';
 import { BoletosCartao } from './BoletosCartao';
+import { CoberturaCartao } from './CoberturaCartao';
+import { GanhoCartao } from './GanhoCartao';
 
 export function FinanceiroPage() {
   const navegar = useNavigate();
@@ -31,11 +33,10 @@ export function FinanceiroPage() {
           <Linha rotulo="Recebido (líquido)" valor={formatarReais(r?.total_recebido_liquido_centavos)} forte />
           <Linha rotulo="Devolvido às clientes" valor={formatarReais(r?.total_devolvido_centavos)} />
         </dl>
-        <p className="text-meta text-ink-muted mt-4">
-          O ganho por venda depende do custo de cada produto (informado ou estimado pelo percentual da marca) e ainda não é exibido aqui.
-        </p>
       </Cartao>
 
+      <CoberturaCartao />
+      <GanhoCartao />
       <BoletosCartao />
     </>
   );

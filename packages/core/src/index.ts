@@ -21,3 +21,5 @@ export * from './domain/boleto.js';
 export * from './domain/boleto-regras.js';
 export * from './domain/validade.js';
 export * from './domain/modelo-mensagem.js';
+export * from './domain/cobertura.js';
+export * from './domain/ganho.js';

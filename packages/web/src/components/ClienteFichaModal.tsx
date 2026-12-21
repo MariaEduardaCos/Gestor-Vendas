@@ -672,7 +672,7 @@ export function ClienteFichaModal({
                                     : conta.status_entrega === 'PARCIALMENTE_ENTREGUE'
                                     ? '⚡ Parcialmente Entregue'
                                     : conta.status_entrega === 'AGUARDANDO_FABRICA'
-                                    ? '⏳ Aguardando Fábrica'
+                                    ? '⏳ Aguardando a marca'
                                     : '📦 Disponível'}
                                 </span>
                               )}
@@ -755,7 +755,7 @@ export function ClienteFichaModal({
 
                           {aguardandoFabrica && !visaoSemAguardados[conta.id] && (
                             <div className="px-2.5 py-1 bg-status-waiting-bg rounded text-meta text-status-waiting font-medium">
-                              ⏳ Itens aguardando fábrica: R$ 0,00 a cobrar hoje
+                              ⏳ Itens aguardando a marca: R$ 0,00 a cobrar hoje
                             </div>
                           )}
 
@@ -877,7 +877,7 @@ export function ClienteFichaModal({
                                           : isReservado
                                           ? '📦 Pronto p/ Entrega'
                                           : isAguardando
-                                          ? '⏳ Aguardando Fábrica'
+                                          ? '⏳ Aguardando a marca'
                                           : isCancelado
                                           ? '✕ Cancelado'
                                           : it.status_entrega}
@@ -1059,12 +1059,12 @@ export function ClienteFichaModal({
                             }`}
                           >
                             {enc.status === 'RECEBIDO'
-                              ? 'Recebido da Fábrica'
+                              ? 'Recebido da marca'
                               : enc.status === 'PARCIALMENTE_RECEBIDO'
                               ? 'Parcialmente Recebido'
                               : enc.status === 'CANCELADO'
                               ? 'Cancelado'
-                              : 'Aguardando Fábrica'}
+                              : 'Aguardando a marca'}
                           </span>
                         </div>
 

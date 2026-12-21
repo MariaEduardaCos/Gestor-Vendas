@@ -316,7 +316,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                         </span>
                         <span
                           className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold px-2.5 py-0.5 rounded-full"
-                          title="Unidades pedidas à marca ou encomendadas aguardando entrega da fábrica"
+                          title="Unidades pedidas à marca ou encomendadas aguardando a marca"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
                           {est?.aguardando_fabrica ?? 0} a chegar

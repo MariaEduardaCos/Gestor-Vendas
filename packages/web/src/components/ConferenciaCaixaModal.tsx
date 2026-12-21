@@ -72,7 +72,7 @@ export function ConferenciaCaixaModal({
 
   // Modal S9: Declarar Falta da Fábrica com Ajuste Contábil (FR-024, Story 3.3)
   const [modalFaltaItem, setModalFaltaItem] = useState<ItemConferenciaDTO | null>(null);
-  const [motivoFalta, setMotivoFalta] = useState('Produto esgotado no ciclo da fábrica');
+  const [motivoFalta, setMotivoFalta] = useState('Produto esgotado no ciclo da marca');
 
   // Fechar com tecla ESC
   useEffect(() => {
@@ -306,7 +306,7 @@ export function ConferenciaCaixaModal({
         }
       } else {
         const errJson = await res.json().catch(() => null);
-        setErro(errJson?.detail || 'Erro ao registrar falta de fábrica.');
+        setErro(errJson?.detail || 'Erro ao registrar falta da marca.');
       }
     } catch (e: any) {
       setErro('Falha de conexão ao registrar falta.');
@@ -564,7 +564,7 @@ export function ConferenciaCaixaModal({
                               disabled={salvando}
                               onClick={() => {
                                 setModalFaltaItem(it);
-                                setMotivoFalta('Produto esgotado no ciclo da fábrica');
+                                setMotivoFalta('Produto esgotado no ciclo da marca');
                               }}
                               className="min-h-touch-target px-3 py-1.5 text-meta font-semibold text-ink-secondary hover:text-status-reserved hover:bg-surface-sunken rounded-lg transition-colors border border-transparent hover:border-border-hairline"
                               title="Declarar que a fábrica confirmou falta definitiva deste item"
