@@ -292,6 +292,133 @@ describe('Story 1.2: Clientes API - Cadastro, Edição, Busca e Ficha', () => {
     expect(ficha.encomendas[0].descricao).toBe('Hidratante Algodão Natura');
   });
 
+  it('issue #19/#15: ficha ordena contas/encomendas da mais nova e traz a foto dos itens', async () => {
+    const resCriar = await app.inject({
+      method: 'POST',
+      url: '/api/clientes',
+      headers: { authorization: `Bearer ${tokenSoniaA}` },
+      payload: { nome: 'Clara Foto' }
+    });
+    const clara = resCriar.json();
+
+    const produtoComFotoId = gerarUuidV7();
+    const produtoSemFotoId = gerarUuidV7();
+    await prisma.produto.createMany({
+      data: [
+        {
+          id: produtoComFotoId,
+          operacao_id: operacaoAId,
+          nome: 'Hidratante com Foto',
+          imagem_url: 'https://exemplo.invalid/hidratante.png',
+          preco_venda_centavos: 5000
+        },
+        {
+          id: produtoSemFotoId,
+          operacao_id: operacaoAId,
+          nome: 'Produto Manual sem Foto',
+          imagem_url: null,
+          preco_venda_centavos: 3000
+        }
+      ]
+    });
+
+    const contaAntigaId = gerarUuidV7();
+    const contaNovaId = gerarUuidV7();
+    await prisma.conta.createMany({
+      data: [
+        {
+          id: contaAntigaId,
+          operacao_id: operacaoAId,
+          cliente_id: clara.id,
+          valor_total: 5000,
+          total_pago: 5000,
+          status: 'QUITADA',
+          criado_em: new Date('2026-11-01T12:00:00Z')
+        },
+        {
+          id: contaNovaId,
+          operacao_id: operacaoAId,
+          cliente_id: clara.id,
+          valor_total: 3000,
+          total_pago: 0,
+          status: 'ABERTA',
+          criado_em: new Date('2026-12-20T12:00:00Z')
+        }
+      ]
+    });
+    await prisma.itemConta.createMany({
+      data: [
+        {
+          id: gerarUuidV7(),
+          operacao_id: operacaoAId,
+          conta_id: contaAntigaId,
+          produto_id: produtoComFotoId,
+          quantidade: 1,
+          preco_unitario_centavos: 5000,
+          status_entrega: 'ENTREGUE'
+        },
+        {
+          id: gerarUuidV7(),
+          operacao_id: operacaoAId,
+          conta_id: contaNovaId,
+          produto_id: produtoSemFotoId,
+          quantidade: 1,
+          preco_unitario_centavos: 3000,
+          status_entrega: 'RESERVADO_PRESENTE'
+        }
+      ]
+    });
+
+    const encomendaAntigaId = gerarUuidV7();
+    const encomendaNovaId = gerarUuidV7();
+    await prisma.encomenda.createMany({
+      data: [
+        {
+          id: encomendaAntigaId,
+          operacao_id: operacaoAId,
+          cliente_id: clara.id,
+          descricao: 'Antiga entregue',
+          status: 'ENTREGUE',
+          criado_em: new Date('2026-11-02T12:00:00Z')
+        },
+        {
+          id: encomendaNovaId,
+          operacao_id: operacaoAId,
+          cliente_id: clara.id,
+          descricao: 'Nova aguardando',
+          status: 'AGUARDANDO_FABRICA',
+          criado_em: new Date('2026-12-21T12:00:00Z')
+        }
+      ]
+    });
+    await prisma.itemConta.create({
+      data: {
+        id: gerarUuidV7(),
+        operacao_id: operacaoAId,
+        conta_id: contaNovaId,
+        encomenda_id: encomendaNovaId,
+        produto_id: produtoComFotoId,
+        quantidade: 1,
+        preco_unitario_centavos: 5000,
+        status_entrega: 'AGUARDANDO_FABRICA'
+      }
+    });
+
+    const resFicha = await app.inject({
+      method: 'GET',
+      url: `/api/clientes/${clara.id}`,
+      headers: { authorization: `Bearer ${tokenSoniaA}` }
+    });
+    expect(resFicha.statusCode).toBe(200);
+    const ficha = resFicha.json();
+
+    expect(ficha.contas.map((c: any) => c.id)).toEqual([contaNovaId, contaAntigaId]);
+    expect(ficha.encomendas.map((e: any) => e.id)).toEqual([encomendaNovaId, encomendaAntigaId]);
+    expect(ficha.contas[1].itens[0].produto_imagem_url).toBe('https://exemplo.invalid/hidratante.png');
+    expect(ficha.contas[0].itens[0].produto_imagem_url).toBeNull();
+    expect(ficha.encomendas[0].itens[0].produto_imagem_url).toBe('https://exemplo.invalid/hidratante.png');
+  });
+
   it('deve atualizar cliente (PUT /:id) e registrar auditoria nominal', async () => {
     const resCriar = await app.inject({
       method: 'POST',

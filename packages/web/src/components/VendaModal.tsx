@@ -492,7 +492,8 @@ export function VendaModal({
                       key={prod.id}
                       className="p-3 flex items-center justify-between hover:bg-surface-hover transition-colors text-sm"
                     >
-                      <div className="flex-1 min-w-0 pr-3">
+                      <FotoProduto url={prod.imagem_url} nome={prod.nome} tamanho="sm" />
+                      <div className="flex-1 min-w-0 pr-3 ml-3">
                         <div className="font-medium text-text-primary truncate">{prod.nome}</div>
                         <div className="text-xs text-text-muted flex items-center gap-2 mt-0.5">
                           {prod.marca_nome && <span>{prod.marca_nome}</span>}
@@ -542,7 +543,7 @@ export function VendaModal({
 
                   return (
                     <div key={it.produto.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                      <FotoProduto url={it.produto.imagem_url} />
+                      <FotoProduto url={it.produto.imagem_url} nome={it.produto.nome} />
                       <div className="flex-1 min-w-0">
                         <div className="font-medium text-text-primary truncate">{it.produto.nome}</div>
                         <div className="text-xs text-text-secondary">

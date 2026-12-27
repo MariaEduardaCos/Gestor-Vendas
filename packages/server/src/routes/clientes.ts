@@ -159,6 +159,7 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
         where: { id },
         include: {
           contas: {
+            orderBy: { criado_em: 'desc' },
             include: {
               itens: {
                 include: { produto: true }
@@ -172,6 +173,7 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
             }
           },
           encomendas: {
+            orderBy: { criado_em: 'desc' },
             include: {
               itens: {
                 include: { produto: true }
@@ -224,6 +226,7 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
               id: i.id,
               produto_id: i.produto_id,
               produto_nome: i.produto?.nome,
+              produto_imagem_url: i.produto?.imagem_url ?? null,
               quantidade: i.quantidade,
               preco_unitario_centavos: i.preco_unitario_centavos,
               custo_unitario_centavos: i.custo_unitario_centavos,
@@ -264,6 +267,7 @@ export const clientesRoutes: FastifyPluginAsync = async (fastify) => {
             id: i.id,
             produto_id: i.produto_id,
             produto_nome: i.produto?.nome,
+            produto_imagem_url: i.produto?.imagem_url ?? null,
             variante: i.produto?.variante,
             quantidade: i.quantidade,
             preco_unitario_centavos: i.preco_unitario_centavos,

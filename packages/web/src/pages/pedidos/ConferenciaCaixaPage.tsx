@@ -6,11 +6,13 @@ import { formatarData } from '../../lib/api';
 import { VisorLeituraHibrido } from '../../components/VisorLeituraHibrido';
 import { PainelPareamentoDesktop } from '../../components/PainelPareamentoDesktop';
 import { Badge } from '../../components/ui/badge';
+import { FotoProduto } from '../../components/FotoProduto';
 
 export interface ItemConferenciaDTO {
   item_compra_id: string;
   produto_id: string;
   produto_nome: string;
+  produto_imagem_url?: string | null;
   variante: string | null;
   codigo_barras: string | null;
   destinacao: 'CLIENTE' | 'PRONTA_ENTREGA';
@@ -431,7 +433,9 @@ export function ConferenciaCaixaPage() {
                         jaCompleto ? 'bg-surface-sunken/60 opacity-75' : ''
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 flex items-start gap-3">
+                        <FotoProduto url={it.produto_imagem_url} nome={it.produto_nome} />
+                        <div className="min-w-0">
                         <p className="text-body-md font-bold text-ink-primary">
                           {it.produto_nome}
                           {it.variante && <span className="font-normal text-ink-secondary"> — {it.variante}</span>}
@@ -454,6 +458,7 @@ export function ConferenciaCaixaPage() {
                           {it.codigo_barras && (
                             <span className="text-meta font-mono text-ink-muted">EAN {it.codigo_barras}</span>
                           )}
+                        </div>
                         </div>
                       </div>
 
