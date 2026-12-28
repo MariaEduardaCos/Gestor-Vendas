@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { MARCAS_CONHECIDAS, normalizarTexto } from '@consultorasync/core';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MARCAS_CONHECIDAS, normalizarTexto, type MarcaConhecida } from '@consultorasync/core';
 import { apiFetch, formatarData, useApiGet } from '../../lib/api';
 import { useSessao } from '../../app/SessaoContext';
 import { useAcoes } from '../../app/AcoesContext';
@@ -21,6 +21,15 @@ export interface MarcaDTO {
 interface Escolha {
   marcada: boolean;
   percentual: string;
+  /** Nível/segmentação escolhido (Natura/Avon); vazio = percentual inicial. */
+  nivel: string;
+  /** true depois que ela digita o percentual: trocar de nível não sobrescreve o ajuste dela. */
+  percentualAjustado: boolean;
+}
+
+interface MarcaCriada {
+  nome: string;
+  catalogo_automatico: { carregado: boolean; ciclo?: string; novos?: number; erro?: string } | null;
 }
 
 export function MarcasPage() {
@@ -37,7 +46,7 @@ export function MarcasPage() {
   );
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>({});
   const [outraNome, setOutraNome] = useState('');
-  const [outraPercentual, setOutraPercentual] = useState('30');
+  const [outraPercentual, setOutraPercentual] = useState('');
   const [percentuais, setPercentuais] = useState<Record<string, string>>({});
   const [minimos, setMinimos] = useState<Record<string, string>>({});
   const [salvando, setSalvando] = useState(false);
@@ -56,7 +65,25 @@ export function MarcasPage() {
     );
   }, [dados]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const escolha = (nome: string, sugerido: number): Escolha => escolhas[nome] ?? { marcada: false, percentual: String(sugerido) };
+  // Ciclo oficial novo entra sozinho ao abrir a tela (issue #32), sem botão.
+  const sincronizou = useRef(false);
+  useEffect(() => {
+    if (sincronizou.current || !token) return;
+    sincronizou.current = true;
+    apiFetch<{ atualizadas: Array<{ marca_nome: string; ciclo: string }> }>('/marcas/catalogo-automatico/sincronizar', token, { method: 'POST' })
+      .then((r) => {
+        if (r.atualizadas.length > 0) {
+          notificarAlteracao();
+          avisar(`Catálogo atualizado automaticamente: ${r.atualizadas.map((a) => `${a.marca_nome} (${a.ciclo})`).join(', ')}.`);
+        }
+      })
+      .catch(() => {
+        // Sem rede/servidor: a tela continua com o ciclo já carregado; nada é prometido.
+      });
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const escolha = (c: MarcaConhecida): Escolha =>
+    escolhas[c.nome] ?? { marcada: false, percentual: String(c.percentualSugerido).replace('.', ','), nivel: '', percentualAjustado: false };
   const paraNumero = (s: string) => (s.trim() === '' ? null : Number(s.replace(',', '.')));
   const paraCentavos = (s: string) => {
     if (s.trim() === '') return null;
@@ -66,9 +93,13 @@ export function MarcasPage() {
 
   const salvar = async () => {
     const novas = disponiveis
-      .filter((c) => escolha(c.nome, c.percentualSugerido).marcada)
-      .map((c) => ({ nome: c.nome, percentual_padrao: paraNumero(escolha(c.nome, c.percentualSugerido).percentual) }));
-    if (outraNome.trim()) novas.push({ nome: outraNome.trim(), percentual_padrao: paraNumero(outraPercentual) });
+      .filter((c) => escolha(c).marcada)
+      .map((c) => ({
+        nome: c.nome,
+        percentual_padrao: paraNumero(escolha(c).percentual),
+        nivel: escolha(c).nivel || null
+      }));
+    if (outraNome.trim()) novas.push({ nome: outraNome.trim(), percentual_padrao: paraNumero(outraPercentual), nivel: null });
     const alteradas = minhas.filter(
       (m) =>
         paraNumero(percentuais[m.id] ?? '') !== m.percentual_padrao ||
@@ -88,7 +119,8 @@ export function MarcasPage() {
 
     setSalvando(true);
     try {
-      for (const n of novas) await apiFetch('/marcas', token, { method: 'POST', body: JSON.stringify(n) });
+      const criadas: MarcaCriada[] = [];
+      for (const n of novas) criadas.push(await apiFetch<MarcaCriada>('/marcas', token, { method: 'POST', body: JSON.stringify(n) }));
       for (const m of alteradas) {
         await apiFetch(`/marcas/${m.id}`, token, {
           method: 'PUT',
@@ -101,8 +133,17 @@ export function MarcasPage() {
       }
       setEscolhas({});
       setOutraNome('');
+      setOutraPercentual('');
       notificarAlteracao();
-      avisar('Marcas salvas. Comissão e pedido mínimo serão usados automaticamente nos pedidos.');
+      const comCatalogo = criadas.filter((c) => c.catalogo_automatico?.carregado);
+      const comErro = criadas.filter((c) => c.catalogo_automatico && !c.catalogo_automatico.carregado);
+      avisar(
+        'Marcas salvas. Comissão e pedido mínimo serão usados automaticamente nos pedidos.' +
+          (comCatalogo.length > 0
+            ? ` Catálogo já carregado: ${comCatalogo.map((c) => `${c.nome} (${c.catalogo_automatico?.ciclo}, ${c.catalogo_automatico?.novos} produtos)`).join(', ')}.`
+            : '') +
+          (comErro.length > 0 ? ` Não consegui carregar o catálogo de ${comErro.map((c) => c.nome).join(', ')} agora; use Recarregar catálogo no cartão da marca.` : '')
+      );
     } catch (e) {
       avisar((e as Error).message);
     } finally {
@@ -114,7 +155,7 @@ export function MarcasPage() {
     <>
       <CabecalhoPagina
         titulo="Marcas e catálogos"
-        descricao="Escolha as marcas que você vende e guarde a sua comissão de cada uma. Carregue o catálogo do ciclo para anotar encomendas sem digitar produto por produto."
+        descricao="Escolha as marcas que você vende e guarde a sua comissão de cada uma. Marca com catálogo oficial já entra com o catálogo do ciclo carregado e ele se atualiza sozinho a cada ciclo novo."
         acoes={<Botao onClick={salvar}>{salvando ? 'Salvando…' : 'Salvar marcas'}</Botao>}
       />
 
@@ -152,25 +193,36 @@ export function MarcasPage() {
                   : 'Nenhum catálogo carregado'}{' '}
                 · {m.quantidade_produtos} produto(s)
               </p>
-              {m.catalogo_oficial_ciclo && m.catalogo_oficial_ciclo !== m.catalogo_ciclo ? (
-                <p className="text-meta text-status-available font-semibold">
-                  Campanha {m.catalogo_oficial_ciclo} pronta para carregar: {m.catalogo_compartilhado_quantidade} produtos com código e preço
-                </p>
-              ) : (
-                m.catalogo_compartilhado_quantidade > 0 &&
-                m.quantidade_produtos === 0 && (
+              {m.catalogo_oficial_ciclo ? (
+                <>
                   <p className="text-meta text-status-available font-semibold">
-                    {m.catalogo_compartilhado_quantidade} produtos disponíveis no catálogo compartilhado
+                    Catálogo oficial atualizado automaticamente a cada ciclo novo — sem precisar carregar à mão.
                   </p>
-                )
+                  <button
+                    type="button"
+                    onClick={() => setCatalogoDe(m)}
+                    className="self-start min-h-[36px] text-meta text-ink-secondary underline underline-offset-2 hover:text-brand-primary"
+                  >
+                    Recarregar catálogo (exceção)
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-meta text-ink-secondary">
+                    Sem catálogo oficial desta marca no sistema: o catálogo não carrega sozinho.
+                    {m.catalogo_compartilhado_quantidade > 0
+                      ? ` Há ${m.catalogo_compartilhado_quantidade} produtos no catálogo compartilhado para usar na carga manual.`
+                      : ' Carregue a lista do ciclo manualmente.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCatalogoDe(m)}
+                    className="min-h-[44px] rounded-md border border-brand-primary text-brand-primary font-semibold hover:bg-brand-subtle"
+                  >
+                    {m.catalogo_ciclo ? 'Atualizar catálogo manualmente' : 'Carregar catálogo manualmente'}
+                  </button>
+                </>
               )}
-              <button
-                type="button"
-                onClick={() => setCatalogoDe(m)}
-                className="min-h-[44px] rounded-md border border-brand-primary text-brand-primary font-semibold hover:bg-brand-subtle"
-              >
-                {m.catalogo_ciclo ? 'Atualizar catálogo' : 'Carregar catálogo'}
-              </button>
             </Cartao>
           ))}
         </div>
@@ -178,27 +230,72 @@ export function MarcasPage() {
 
       <h3 className="text-title-md font-bold mb-1">Adicionar marcas</h3>
       <p className="text-meta text-ink-secondary mb-3">
-        O percentual é a sua comissão sobre o preço da revista (ex.: produto de R$ 100 com 30% custa R$ 70 para você). Ele vem com uma sugestão — ajuste conforme a sua tabela; depois de salvo, não precisa digitar de novo.
+        O percentual é a sua comissão sobre o preço da revista (ex.: produto de R$ 100 com 30% custa R$ 70 para você). Ele já vem preenchido com o percentual de referência de cada marca — nas que têm nível (Natura e Avon), escolha o seu nível. É só uma estimativa de custo: ajuste conforme a sua tabela e, quando importar a nota ou o extrato da marca, vale o custo real do documento. Depois de salvo, não precisa digitar de novo, e o seu ajuste nunca é sobrescrito.
       </p>
       <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2 mb-3">
         {disponiveis.map((c) => {
-          const e = escolha(c.nome, c.percentualSugerido);
+          const e = escolha(c);
+          const trocarNivel = (nivel: string) => {
+            const doNivel = c.niveis?.find((n) => n.nome === nivel);
+            setEscolhas((s) => ({
+              ...s,
+              [c.nome]: {
+                ...e,
+                nivel,
+                // Ajuste manual dela nunca é sobrescrito pela troca de nível.
+                percentual: e.percentualAjustado || !doNivel ? e.percentual : String(doNivel.percentual).replace('.', ',')
+              }
+            }));
+          };
           return (
             <div
               key={c.nome}
-              className={`flex items-center gap-3 p-3 rounded-lg border ${e.marcada ? 'border-brand-primary bg-brand-subtle' : 'border-border-hairline bg-surface-raised'}`}
+              className={`flex flex-col gap-2 p-3 rounded-lg border ${e.marcada ? 'border-brand-primary bg-brand-subtle' : 'border-border-hairline bg-surface-raised'}`}
             >
-              <label className="flex items-center gap-3 flex-1 min-h-[44px] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={e.marcada}
-                  onChange={(ev) => setEscolhas((s) => ({ ...s, [c.nome]: { ...e, marcada: ev.target.checked } }))}
-                  className="w-5 h-5 accent-brand-primary"
-                />
-                <span className="font-semibold">{c.nome}</span>
-              </label>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-3 flex-1 min-h-[44px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={e.marcada}
+                    onChange={(ev) => setEscolhas((s) => ({ ...s, [c.nome]: { ...e, marcada: ev.target.checked } }))}
+                    className="w-5 h-5 accent-brand-primary"
+                  />
+                  <span className="font-semibold">{c.nome}</span>
+                </label>
+                {e.marcada && (
+                  <CampoPercentual
+                    valor={e.percentual}
+                    onChange={(v) => setEscolhas((s) => ({ ...s, [c.nome]: { ...e, percentual: v, percentualAjustado: true } }))}
+                    rotulo={`Comissão ${c.nome}`}
+                  />
+                )}
+              </div>
+              {e.marcada && c.niveis && (
+                <label className="flex items-center gap-2 text-meta text-ink-secondary">
+                  Seu nível
+                  <select
+                    value={e.nivel}
+                    onChange={(ev) => trocarNivel(ev.target.value)}
+                    aria-label={`Nível ${c.nome}`}
+                    className="min-h-[38px] px-2 rounded-md border border-border-strong bg-surface-raised text-body-sm text-ink-primary"
+                  >
+                    <option value="">Inicial (Semente)</option>
+                    {c.niveis.map((n) => (
+                      <option key={n.nome} value={n.nome}>
+                        {n.nome} — {String(n.percentual).replace('.', ',')}%
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {e.marcada && (
-                <CampoPercentual valor={e.percentual} onChange={(v) => setEscolhas((s) => ({ ...s, [c.nome]: { ...e, percentual: v } }))} rotulo={`Comissão ${c.nome}`} />
+                <p className="text-meta text-ink-secondary">
+                  {c.referenciaAConfirmar
+                    ? 'Percentual de referência a confirmar — ajuste se o seu for outro.'
+                    : c.niveis
+                      ? 'Percentual de referência do seu nível; pode ajustar.'
+                      : 'Percentual de referência inicial da marca; pode subir por segmentação/campanha — ajuste se o seu for outro.'}
+                </p>
               )}
             </div>
           );
