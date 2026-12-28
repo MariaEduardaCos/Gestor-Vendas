@@ -23,6 +23,11 @@ import {
 import type { PrismaClient } from '@prisma/client';
 import { infoCiclo } from '../services/produto-dto.js';
 import { lerPaginacao } from '../lib/validacao.js';
+import {
+  FotoInvalida, StorageIndisponivel, apagarFoto, caminhoDaUrlPublica, caminhoFoto,
+  configStorage, enviarFoto, validarFoto
+} from '../services/foto-produto-storage.js';
+import { randomUUID } from 'node:crypto';
 
 /** Limite diário de pesquisas online novas por operação (as fontes gratuitas têm cota pequena). */
 const LIMITE_PESQUISAS_DIA = 40;
@@ -844,6 +849,73 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         criado_em: atualizado.criado_em.toISOString(),
         atualizado_em: atualizado.atualizado_em.toISOString()
       });
+    }
+  );
+
+  // POST /api/produtos/:id/foto - Upload de foto própria (#29, Supabase Storage custo zero).
+  // A foto chega reduzida pelo navegador; o servidor valida e guarda. Sem configuração
+  // do Supabase, responde indisponível com aviso honesto e nada quebra.
+  fastify.post<{ Params: { id: string }; Body: { tipo?: string; imagem_base64?: string } }>(
+    '/api/produtos/:id/foto',
+    { preHandler: fastify.requireSession, bodyLimit: 600 * 1024 },
+    async (request, reply) => {
+      const cfg = configStorage();
+      if (!cfg) {
+        return reply.status(503).type('application/problem+json').send(createProblemDetails(
+          503, 'FOTO_NAO_CONFIGURADA', 'Upload de foto não configurado',
+          'O envio de foto ainda não foi configurado neste servidor (Supabase Storage). O restante do app funciona normalmente.'));
+      }
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: request.params.id } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(createProblemDetails(
+          404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.'));
+      }
+      try {
+        const foto = validarFoto(request.body?.tipo, request.body?.imagem_base64);
+        const caminho = caminhoFoto(produto.operacao_id, produto.id, foto.extensao, randomUUID().slice(0, 8));
+        const url = await enviarFoto(cfg, caminho, foto.tipo, foto.bytes);
+        const anterior = produto.imagem_origem === 'UPLOAD' ? produto.imagem_anterior_url : produto.imagem_url;
+        const atualizado = await request.tenantPrisma.produto.update({
+          where: { id: produto.id },
+          data: { imagem_url: url, imagem_origem: 'UPLOAD', imagem_anterior_url: anterior }
+        });
+        const caminhoAntigo = caminhoDaUrlPublica(cfg, produto.imagem_url);
+        if (produto.imagem_origem === 'UPLOAD' && caminhoAntigo) await apagarFoto(cfg, caminhoAntigo);
+        return reply.send({ imagem_url: atualizado.imagem_url, imagem_origem: atualizado.imagem_origem });
+      } catch (e) {
+        if (e instanceof FotoInvalida) {
+          return reply.status(400).type('application/problem+json').send(createProblemDetails(400, 'FOTO_INVALIDA', 'Foto inválida', e.message));
+        }
+        if (e instanceof StorageIndisponivel) {
+          return reply.status(503).type('application/problem+json').send(createProblemDetails(503, 'FOTO_INDISPONIVEL', 'Foto indisponível', e.message));
+        }
+        throw e;
+      }
+    }
+  );
+
+  // DELETE /api/produtos/:id/foto - Remove a foto enviada e restaura catálogo/placeholder.
+  fastify.delete<{ Params: { id: string } }>(
+    '/api/produtos/:id/foto',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: request.params.id } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(createProblemDetails(
+          404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.'));
+      }
+      const cfg = configStorage();
+      const caminhoAntigo = cfg ? caminhoDaUrlPublica(cfg, produto.imagem_url) : null;
+      const atualizado = await request.tenantPrisma.produto.update({
+        where: { id: produto.id },
+        data: {
+          imagem_url: produto.imagem_origem === 'UPLOAD' ? produto.imagem_anterior_url : produto.imagem_url,
+          imagem_origem: produto.imagem_origem === 'UPLOAD' ? (produto.imagem_anterior_url ? 'CATALOGO' : null) : produto.imagem_origem,
+          imagem_anterior_url: null
+        }
+      });
+      if (cfg && produto.imagem_origem === 'UPLOAD' && caminhoAntigo) await apagarFoto(cfg, caminhoAntigo);
+      return reply.send({ imagem_url: atualizado.imagem_url, imagem_origem: atualizado.imagem_origem });
     }
   );
 

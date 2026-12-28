@@ -14,6 +14,27 @@ interface ProdutoModalProps {
   onAbrirGerenciadorMarcas?: () => void;
 }
 
+/** Reduz a foto no navegador antes de enviar: maior lado 600px, WebP/JPEG ~80%.
+ *  Miniatura de produto fica em dezenas de KB — é o que mantém o storage gratuito. */
+async function reduzirFoto(arquivo: File): Promise<{ tipo: string; imagem_base64: string }> {
+  const bitmap = await createImageBitmap(arquivo);
+  const escala = Math.min(1, 600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * escala));
+  canvas.height = Math.max(1, Math.round(bitmap.height * escala));
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/webp', 0.8))
+    ?? await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.8));
+  if (!blob) throw new Error('Não foi possível preparar a foto. Tente outra imagem.');
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(String(leitor.result).split(',')[1] ?? '');
+    leitor.onerror = reject;
+    leitor.readAsDataURL(blob);
+  });
+  return { tipo: blob.type, imagem_base64: base64 };
+}
+
 export function ProdutoModal({
   isOpen,
   produtoParaEditar,
@@ -31,6 +52,8 @@ export function ProdutoModal({
   const [codigoBarras, setCodigoBarras] = useState('');
   const [codigoRevista, setCodigoRevista] = useState('');
   const [imagemUrl, setImagemUrl] = useState<string | null>(null);
+  const [imagemOrigem, setImagemOrigem] = useState<string | null>(null);
+  const [enviandoFoto, setEnviandoFoto] = useState(false);
   const [precoVendaReais, setPrecoVendaReais] = useState('');
   const [informarCustoManual, setInformarCustoManual] = useState(false);
   const [custoManualReais, setCustoManualReais] = useState('');
@@ -83,6 +106,7 @@ export function ProdutoModal({
           .then((lista) => { if (Array.isArray(lista)) setCodigos(lista); })
           .catch(() => undefined);
         setImagemUrl(produtoParaEditar.imagem_url ?? null);
+        setImagemOrigem(produtoParaEditar.imagem_origem ?? null);
         setPrecoVendaReais((produtoParaEditar.preco_venda_centavos / 100).toFixed(2).replace('.', ','));
 
         if (produtoParaEditar.proveniencia_custo === 'INFORMADO_MANUAL' && produtoParaEditar.custo_centavos !== null) {
@@ -322,14 +346,70 @@ export function ProdutoModal({
               {dadosIniciais.precoCentavos ? ' (o preço sugerido é o preço médio encontrado)' : ''}.
             </p>
           )}
-          {imagemUrl && (
-            <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3">
+            {imagemUrl && (
               <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
-              <button type="button" onClick={() => setImagemUrl(null)} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
-                Remover foto
-              </button>
+            )}
+            <div className="flex flex-col gap-1">
+              {produtoParaEditar ? (
+                <label className="text-meta font-semibold text-brand-primary underline min-h-[36px] flex items-center cursor-pointer">
+                  {enviandoFoto ? 'Enviando foto…' : imagemUrl ? 'Trocar pela minha foto' : 'Enviar foto do produto'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    disabled={enviandoFoto}
+                    onChange={async (e) => {
+                      const arquivo = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!arquivo) return;
+                      setEnviandoFoto(true);
+                      setErro(null);
+                      try {
+                        const foto = await reduzirFoto(arquivo);
+                        const res = await fetch(`/api/produtos/${produtoParaEditar.id}/foto`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}) },
+                          body: JSON.stringify(foto)
+                        });
+                        const dados = await res.json().catch(() => null);
+                        if (!res.ok) throw new Error(dados?.detail ?? 'Não foi possível enviar a foto.');
+                        setImagemUrl(dados.imagem_url);
+                        setImagemOrigem(dados.imagem_origem);
+                      } catch (err) {
+                        setErro((err as Error).message);
+                      } finally {
+                        setEnviandoFoto(false);
+                      }
+                    }}
+                  />
+                </label>
+              ) : (
+                <p className="text-meta text-ink-secondary">Salve o produto para poder enviar a sua foto.</p>
+              )}
+              {imagemUrl && (
+                <button
+                  type="button"
+                  className="text-meta font-semibold text-ink-secondary underline min-h-[36px] text-left"
+                  onClick={async () => {
+                    if (produtoParaEditar && imagemOrigem === 'UPLOAD') {
+                      const res = await fetch(`/api/produtos/${produtoParaEditar.id}/foto`, {
+                        method: 'DELETE',
+                        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+                      });
+                      const dados = await res.json().catch(() => null);
+                      if (res.ok) { setImagemUrl(dados.imagem_url); setImagemOrigem(dados.imagem_origem); return; }
+                    }
+                    setImagemUrl(null);
+                    setImagemOrigem(null);
+                  }}
+                >
+                  Remover foto
+                </button>
+              )}
             </div>
-          )}
+          </div>
           {/* Marca com atalho para gerenciar */}
           <div>
             <div className="flex items-center justify-between mb-1">

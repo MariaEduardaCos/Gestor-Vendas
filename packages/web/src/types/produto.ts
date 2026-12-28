@@ -32,6 +32,8 @@ export interface ProdutoDTO {
   codigos?: CodigoProdutoDTO[];
   /** Endereço da foto (catálogo ou pesquisa online). */
   imagem_url?: string | null;
+  /** De onde veio a foto: CATALOGO | ONLINE_CODIGO | UPLOAD | WEB_NOME. */
+  imagem_origem?: string | null;
   /** Ciclo do catálogo em que o produto apareceu por último. */
   ciclo_catalogo?: string | null;
   /** Veio de um catálogo anterior e não apareceu no último carregado da marca. */
