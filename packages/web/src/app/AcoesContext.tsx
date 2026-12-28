@@ -17,6 +17,7 @@ interface AcoesContextValue {
   novaEncomenda: (cliente?: ClienteRef) => void;
   novaVenda: (cliente?: ClienteRef) => void;
   novoPedidoMarca: () => void;
+  editarPedidoMarca: (compraId: string) => void;
   conferirCaixa: (compraId?: string) => void;
   avisar: (mensagem: string) => void;
 }
@@ -38,6 +39,7 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
   const [seletorEncomenda, setSeletorEncomenda] = useState(false);
   const [venda, setVenda] = useState<{ cliente: ClienteRef | null } | null>(null);
   const [pedidoMarca, setPedidoMarca] = useState(false);
+  const [compraEditandoId, setCompraEditandoId] = useState<string | null>(null);
   // De onde o cadastro rápido foi aberto, para devolver a cliente nova ao fluxo certo.
   const [aposCadastro, setAposCadastro] = useState<'venda' | 'encomenda' | null>(null);
   const [clienteNovoVenda, setClienteNovoVenda] = useState<ClienteRef | null>(null);
@@ -65,7 +67,14 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
       setClienteNovoVenda(null);
       setVenda({ cliente: cliente ?? null });
     },
-    novoPedidoMarca: () => setPedidoMarca(true),
+    novoPedidoMarca: () => {
+      setCompraEditandoId(null);
+      setPedidoMarca(true);
+    },
+    editarPedidoMarca: (compraId) => {
+      setCompraEditandoId(compraId);
+      setPedidoMarca(true);
+    },
     conferirCaixa: (compraId) => navigate(compraId ? `/pedidos/${compraId}/conferencia` : '/pedidos/conferencia'),
     avisar
   };
@@ -129,9 +138,19 @@ export function AcoesProvider({ children }: { children: ReactNode }) {
 
       <CompraMarcaModal
         isOpen={pedidoMarca}
+        compraIdParaEditar={compraEditandoId}
         sessionToken={tk}
-        onClose={() => setPedidoMarca(false)}
-        onCompraRegistrada={(c) => alterou(`Pedido à ${c.marca_nome} registrado com ${c.quantidade_total_itens} itens.`)}
+        onClose={() => {
+          setPedidoMarca(false);
+          setCompraEditandoId(null);
+        }}
+        onCompraRegistrada={(c) =>
+          alterou(
+            compraEditandoId
+              ? `Pedido à ${c.marca_nome} atualizado (${c.quantidade_total_itens} itens).`
+              : `Pedido à ${c.marca_nome} registrado com ${c.quantidade_total_itens} itens.`
+          )
+        }
       />
       {/* Por último: o cadastro rápido abre por cima da venda ou da encomenda em andamento. */}
       <ClienteDrawer
