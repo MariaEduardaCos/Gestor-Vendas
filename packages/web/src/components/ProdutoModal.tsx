@@ -42,6 +42,9 @@ export function ProdutoModal({
   const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
 
   const [salvando, setSalvando] = useState(false);
+  const [buscandoFoto, setBuscandoFoto] = useState(false);
+  const [candidatasFoto, setCandidatasFoto] = useState<Array<{ url: string; miniatura_url: string | null; titulo: string | null }>>([]);
+  const [avisoFoto, setAvisoFoto] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   // Carrega marcas disponíveis
@@ -115,6 +118,29 @@ export function ProdutoModal({
     const marca = marcas.find((m) => normalizarTexto(m.nome) === alvo);
     if (marca) setMarcaId(marca.id);
   }, [isOpen, produtoParaEditar, marcas, dadosIniciais, marcaId]);
+
+  const buscarFotoNaWeb = async () => {
+    if (!nome.trim()) {
+      setAvisoFoto('Informe o nome do produto para buscar a foto.');
+      return;
+    }
+    setBuscandoFoto(true);
+    setAvisoFoto(null);
+    try {
+      const marcaNome = marcas.find((m) => m.id === marcaId)?.nome ?? '';
+      const params = new URLSearchParams({ nome: nome.trim(), marca: marcaNome });
+      const res = await fetch(`/api/produtos/busca-imagem?${params.toString()}`, {
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+      });
+      const dados = await res.json();
+      setCandidatasFoto(Array.isArray(dados.candidatas) ? dados.candidatas : []);
+      setAvisoFoto(dados.aviso ?? (dados.candidatas?.length ? 'Toque na foto certa para confirmar. Nenhuma foto é aplicada sem você escolher.' : null));
+    } catch {
+      setAvisoFoto('A busca de foto falhou agora. Tente de novo mais tarde.');
+    } finally {
+      setBuscandoFoto(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -322,14 +348,43 @@ export function ProdutoModal({
               {dadosIniciais.precoCentavos ? ' (o preço sugerido é o preço médio encontrado)' : ''}.
             </p>
           )}
-          {imagemUrl && (
+          <div className="flex flex-col gap-2">
             <div className="flex items-center gap-3">
-              <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
-              <button type="button" onClick={() => setImagemUrl(null)} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
-                Remover foto
-              </button>
+              {imagemUrl && (
+                <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
+              )}
+              <div className="flex flex-col items-start gap-1">
+                <button type="button" disabled={buscandoFoto} onClick={() => void buscarFotoNaWeb()} className="text-meta font-bold text-brand-primary underline min-h-[36px] disabled:opacity-50">
+                  {buscandoFoto ? 'Buscando foto na web...' : 'Buscar foto na web'}
+                </button>
+                {imagemUrl && (
+                  <button type="button" onClick={() => setImagemUrl(null)} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
+                    Remover foto
+                  </button>
+                )}
+              </div>
             </div>
-          )}
+            {avisoFoto && <p className="text-meta text-ink-secondary">{avisoFoto}</p>}
+            {candidatasFoto.length > 0 && (
+              <div className="grid grid-cols-4 gap-2">
+                {candidatasFoto.map((c) => (
+                  <button
+                    key={c.url}
+                    type="button"
+                    title={c.titulo ?? 'Usar esta foto'}
+                    onClick={() => {
+                      setImagemUrl(c.url);
+                      setCandidatasFoto([]);
+                      setAvisoFoto('Foto escolhida. Salve o produto para confirmar.');
+                    }}
+                    className="rounded-md border border-border-hairline overflow-hidden bg-white min-h-[64px]"
+                  >
+                    <img src={c.miniatura_url ?? c.url} alt={c.titulo ?? 'Foto candidata'} referrerPolicy="no-referrer" loading="lazy" className="w-full h-16 object-contain" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {/* Marca com atalho para gerenciar */}
           <div>
             <div className="flex items-center justify-between mb-1">
