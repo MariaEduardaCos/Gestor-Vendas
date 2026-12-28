@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { linkWhatsApp } from '@consultorasync/core';
+import { apiFetch } from '../lib/api';
 import { caminhoRecibo, type AlvoRecibo, type ReciboDTO } from '../types/recibo';
 
 interface ReciboModalProps {
@@ -39,16 +40,7 @@ function ReciboModalAberto({ alvo, onClose, apiBaseUrl = '/api', sessionToken }:
 
   useEffect(() => {
     let ativo = true;
-    fetch(caminhoRecibo(alvo, apiBaseUrl), {
-      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const corpo = await res.json().catch(() => null);
-          throw new Error(corpo?.detail || 'Não foi possível gerar o recibo.');
-        }
-        return res.json() as Promise<ReciboDTO>;
-      })
+    apiFetch<ReciboDTO>(caminhoRecibo(alvo, apiBaseUrl), sessionToken ?? null)
       .then((dados) => ativo && setRecibo(dados))
       .catch((e: Error) => ativo && setErro(e.message))
       .finally(() => ativo && setCarregando(false));

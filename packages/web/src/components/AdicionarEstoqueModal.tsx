@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FotoProduto } from './FotoProduto';
-import { formatarReais } from '../lib/api';
+import { apiFetch, formatarReais } from '../lib/api';
 import { dataBrParaIso } from '@consultorasync/core';
 
 export interface ProdutoParaEstoque {
@@ -73,22 +73,15 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
     setSalvando(true);
     setErro(null);
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
       const custoMudou = typeof custoCentavos === 'number' && custoCentavos !== produto.custo_centavos;
-      const res = await fetch(`/api/estoque/${produto.id}/entrada`, {
+      await apiFetch(`/estoque/${produto.id}/entrada`, sessionToken ?? null, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           quantidade,
           custo_unitario_centavos: custoMudou ? custoCentavos : undefined,
           validade: validade.trim() || undefined
         })
       });
-      if (!res.ok) {
-        const problema = await res.json().catch(() => null);
-        throw new Error(problema?.detail || 'Não deu para adicionar agora. Tente de novo.');
-      }
       onAdicionado();
       onClose();
     } catch (err: any) {

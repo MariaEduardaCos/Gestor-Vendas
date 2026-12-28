@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { apiFetch } from '../lib/api';
 import type { ClienteDTO } from '../types/cliente';
 
 interface ClienteDrawerProps {
@@ -78,28 +79,13 @@ export function ClienteDrawer({
     setErro(null);
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json'
-      };
-      if (sessionToken) {
-        headers['Authorization'] = `Bearer ${sessionToken}`;
-      }
-
-      const response = await fetch(`${apiBaseUrl}/clientes`, {
+      const clienteCriado = await apiFetch<ClienteDTO>(`${apiBaseUrl}/clientes`, sessionToken ?? null, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           nome: nomeLimpo,
           telefone: telefone.trim() || null
         })
       });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao salvar cliente.');
-      }
-
-      const clienteCriado: ClienteDTO = await response.json();
 
       // Notifica o componente hospedeiro sem reiniciar o fluxo
       if (onClienteCriado) {

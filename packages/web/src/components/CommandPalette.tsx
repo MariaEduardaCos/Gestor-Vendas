@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { FileCode2, PackageCheck, Plus, Search, ShoppingBag, User, Users } from 'lucide-react';
 import { useSessao } from '../app/SessaoContext';
 import { useAcoes } from '../app/AcoesContext';
+import { apiFetch } from '../lib/api';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import type { ClienteDTO } from '../types/cliente';
 
@@ -35,11 +36,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       return;
     }
     let ativo = true;
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    fetch('/api/clientes', { headers })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((lista: ClienteDTO[]) => {
+    apiFetch<ClienteDTO[]>('/clientes', token)
+      .then((lista) => {
         if (ativo && Array.isArray(lista)) setClientes(lista);
       })
       .catch(() => undefined);

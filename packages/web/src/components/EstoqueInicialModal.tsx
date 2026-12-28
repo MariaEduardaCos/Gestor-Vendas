@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { apiFetch } from '../lib/api';
 import type { ProdutoDTO } from '../types/produto';
 import type { EstoqueDTO } from '../types/estoque';
 
@@ -87,19 +88,10 @@ export function EstoqueInicialModal({
     }
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json'
-      };
-      if (sessionToken) {
-        headers['Authorization'] = `Bearer ${sessionToken}`;
-      }
-
-      let res: Response;
       if (isAjuste) {
         // Rota de Ajuste Justificado de Inventário (FR-030, AD-3)
-        res = await fetch(`/api/estoque/${produto.id}/ajuste`, {
+        await apiFetch(`/estoque/${produto.id}/ajuste`, sessionToken ?? null, {
           method: 'POST',
-          headers,
           body: JSON.stringify({
             nova_contagem_presentes: quantidade,
             justificativa: observacao.trim()
@@ -107,20 +99,14 @@ export function EstoqueInicialModal({
         });
       } else {
         // Lançamento de Estoque Inicial (Story 1.4)
-        res = await fetch('/api/estoque/inicial', {
+        await apiFetch('/estoque/inicial', sessionToken ?? null, {
           method: 'POST',
-          headers,
           body: JSON.stringify({
             produto_id: produto.id,
             quantidade,
             observacao: observacao.trim() || undefined
           })
         });
-      }
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => null);
-        throw new Error(errJson?.detail || 'Erro ao atualizar contagem de estoque do produto.');
       }
 
       onEstoqueAtualizado();
