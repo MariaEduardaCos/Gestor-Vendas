@@ -9,6 +9,7 @@ import {
   sugerirMarcaPorEmitente
 } from '@consultorasync/core';
 import { recalcularStatusEncomendas } from './encomenda-status.js';
+import { receberCompraPorDocumento } from './recebimento-compra.js';
 
 export interface PreviaNfeBody {
   xml?: string;
@@ -478,6 +479,11 @@ try {
     await recalcularStatusEncomendas(tx, [...encomendasAfetadas]);
   }
 
+  // Issue #31: documento da marca dispensa conferência de caixa — a compra
+  // entra recebida, com estoque e reserva imediatos. Divergência é exceção
+  // registrada depois (POST /api/compras-marca/:id/divergencia).
+  const recebimento = await receberCompraPorDocumento(tx, session, compraId, 'NFE');
+
   // Cria boletos sugeridos a partir das duplicatas da NF-e
   let boletosCriados = 0;
   if (body.criar_boletos && Array.isArray(body.duplicatas) && body.duplicatas.length > 0) {
@@ -505,7 +511,9 @@ try {
     produtos_criados: produtosCriados,
     codigos_aprendidos: codigosAprendidos,
     itens_vinculados_clientes: itensVinculadosClientes,
-    boletos_criados: boletosCriados
+    boletos_criados: boletosCriados,
+    itens_recebidos: recebimento.itensRecebidos,
+    status_compra: 'CONFERIDA'
   };
 
   await tx.registroAuditoria.create({

@@ -191,10 +191,10 @@ export function ImportarNfePage() {
 
       notificarAlteracao();
       if (resp.ja_importada) {
-        acoes.avisar('Esta NF-e já havia sido importada. Abrindo a conferência da caixa existente.');
+        acoes.avisar('Esta NF-e já havia sido importada e já entrou no estoque.');
       } else {
         const partes = [
-          'NF-e importada com custo real',
+          'NF-e importada com custo real e já no estoque',
           resp.produtos_criados > 0 ? `${resp.produtos_criados} produto(s) novo(s)` : null,
           resp.codigos_aprendidos > 0 ? `${resp.codigos_aprendidos} código(s) aprendido(s)` : null,
           resp.boletos_criados > 0 ? `${resp.boletos_criados} boleto(s) criado(s)` : null
@@ -202,7 +202,7 @@ export function ImportarNfePage() {
         acoes.avisar(`${partes.join(' · ')}.`);
       }
 
-      navigate(`/pedidos/${resp.compra_id}/conferencia`);
+      navigate('/estoque');
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível concluir a importação da NF-e.');
     } finally {
@@ -227,7 +227,7 @@ export function ImportarNfePage() {
           <div>
             <h1 className="text-display font-bold text-ink-primary">Importar NF-e da marca</h1>
             <p className="text-body-md text-ink-secondary mt-0.5">
-              Lê o PDF (DANFE) ou XML da nota para gravar custo real (com frete rateado), aprender códigos e pré-preencher a conferência da caixa.
+              Lê o PDF (DANFE) ou XML da nota para gravar custo real (com frete rateado), aprender códigos e dar entrada direto no estoque, sem conferência de caixa. Se algo vier diferente, registre a divergência no pedido.
             </p>
           </div>
           {previa && (
@@ -312,9 +312,9 @@ export function ImportarNfePage() {
                 </div>
               </div>
               {previa.compra_existente_id && (
-                <Button onClick={() => navigate(`/pedidos/${previa.compra_existente_id}/conferencia`)}>
+                <Button onClick={() => navigate('/estoque')}>
                   <PackageCheck className="h-4 w-4" />
-                  Abrir conferência existente
+                  Ver no estoque
                 </Button>
               )}
             </div>
@@ -528,7 +528,7 @@ export function ImportarNfePage() {
                 onClick={() => void confirmarImportacao()}
               >
                 <PackageCheck className="h-5 w-5" />
-                {confirmando ? 'Importando NF-e...' : 'Confirmar e abrir conferência'}
+                {confirmando ? 'Importando NF-e...' : 'Confirmar e dar entrada no estoque'}
               </Button>
             </aside>
           </div>
