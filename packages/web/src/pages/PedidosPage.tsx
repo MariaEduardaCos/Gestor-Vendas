@@ -153,6 +153,7 @@ export function PedidosPage() {
         acoes={
           <>
             <Botao variante="secundario" onClick={() => navigate('/pedidos/importar-nfe')}>Importar NF-e (PDF/XML)</Botao>
+            <Botao variante="secundario" onClick={() => navigate('/pedidos/importar-extrato')}>Importar extrato O Boticário</Botao>
             <Botao variante="secundario" onClick={() => acoes.conferirCaixa()}>Conferir caixa</Botao>
             <Botao onClick={acoes.novoPedidoMarca}>+ Novo pedido</Botao>
           </>

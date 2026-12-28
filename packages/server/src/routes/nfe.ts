@@ -1,8 +1,12 @@
 import type { FastifyPluginAsync } from 'fastify';
 import {
+  confirmarImportacaoExtrato,
   confirmarImportacaoNfe,
+  previaImportacaoExtrato,
   previaImportacaoNfe,
+  type ConfirmarExtratoBody,
   type ConfirmarNfeBody,
+  type PreviaExtratoBody,
   type PreviaNfeBody
 } from '../services/importacao-compra.js';
 
@@ -19,5 +23,13 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post<{ Body: ConfirmarNfeBody }>('/api/nfe/confirmar', async (request, reply) =>
     confirmarImportacaoNfe(fastify, request, reply)
+  );
+
+  fastify.post<{ Body: PreviaExtratoBody }>('/api/extrato/previa', async (request, reply) =>
+    previaImportacaoExtrato(request, reply)
+  );
+
+  fastify.post<{ Body: ConfirmarExtratoBody }>('/api/extrato/confirmar', async (request, reply) =>
+    confirmarImportacaoExtrato(fastify, request, reply)
   );
 };

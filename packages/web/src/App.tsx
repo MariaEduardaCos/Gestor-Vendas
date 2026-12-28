@@ -11,6 +11,7 @@ import { ContasPage } from './pages/ContasPage';
 import { PedidosPage } from './pages/PedidosPage';
 import { ConferenciaCaixaPage } from './pages/pedidos/ConferenciaCaixaPage';
 import { ImportarNfePage } from './pages/pedidos/ImportarNfePage';
+import { ImportarExtratoPage } from './pages/pedidos/ImportarExtratoPage';
 import { EstoquePage } from './pages/EstoquePage';
 import { VendasPage } from './pages/VendasPage';
 import { FinanceiroPage } from './pages/FinanceiroPage';
@@ -59,6 +60,7 @@ function PortaoSessao() {
             <Route path="contas" element={<ContasPage />} />
             <Route path="pedidos" element={<PedidosPage />} />
             <Route path="pedidos/importar-nfe" element={<ImportarNfePage />} />
+            <Route path="pedidos/importar-extrato" element={<ImportarExtratoPage />} />
             <Route path="pedidos/conferencia" element={<ConferenciaCaixaPage />} />
             <Route path="pedidos/:id/conferencia" element={<ConferenciaCaixaPage />} />
             <Route path="estoque" element={<EstoquePage />} />

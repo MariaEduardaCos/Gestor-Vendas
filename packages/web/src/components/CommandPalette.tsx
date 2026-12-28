@@ -84,6 +84,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           executar: () => navigate('/pedidos/importar-nfe')
         },
         {
+          id: 'importar-extrato',
+          rotulo: 'Importar extrato de pedido O Boticário (PDF)',
+          icone: FileCode2,
+          executar: () => navigate('/pedidos/importar-extrato')
+        },
+        {
           id: 'conferir-caixa',
           rotulo: 'Conferir caixa da marca',
           icone: PackageCheck,

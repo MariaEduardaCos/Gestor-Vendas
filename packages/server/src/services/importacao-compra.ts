@@ -4,6 +4,7 @@ import {
   documentoCompraDeNotaFiscal,
   gerarUuidV7,
   parsearTextoDanfePdf,
+  parsearTextoExtratoBoticario,
   parsearXmlNfe,
   sugerirCasamentoItemNfe,
   sugerirMarcaPorEmitente
@@ -188,38 +189,42 @@ return reply.send({
   });
 }
 
-export async function confirmarImportacaoNfe(
+interface DocumentoConfirmacao {
+  chaveIdemp: string;
+  numeroPedido: string | null;
+  obsDocumento: string;
+  origemRecebimento: string;
+  fonteCodigo: string;
+  acaoAuditoria: string;
+  rotuloDocumento: string;
+  recursoIdemp: string;
+}
+
+async function confirmarDocumentoCompra(
   fastify: FastifyInstance,
   request: FastifyRequest<{ Body: ConfirmarNfeBody }>,
-  reply: FastifyReply
+  reply: FastifyReply,
+  doc: DocumentoConfirmacao
 ) {
 const session = request.session!;
 const db = request.tenantPrisma!;
 const body = request.body;
 
-const chaveLimpa = (body?.chave_acesso ?? '').replace(/\D/g, '');
-if (chaveLimpa.length !== 44) {
-  return reply
-    .status(400)
-    .type('application/problem+json')
-    .send(createProblemDetails(400, 'CHAVE_INVALIDA', 'Chave da NF-e inválida', 'A chave de acesso deve ter 44 dígitos.'));
-}
-
 if (!body.marca_id) {
   return reply
     .status(400)
     .type('application/problem+json')
-    .send(createProblemDetails(400, 'MARCA_OBRIGATORIA', 'Marca obrigatória', 'Escolha a marca correspondente a esta NF-e.'));
+    .send(createProblemDetails(400, 'MARCA_OBRIGATORIA', 'Marca obrigatória', 'Escolha a marca correspondente a este documento.'));
 }
 
 if (!Array.isArray(body.itens) || body.itens.length === 0) {
   return reply
     .status(400)
     .type('application/problem+json')
-    .send(createProblemDetails(400, 'ITENS_OBRIGATORIOS', 'Sem itens', 'A NF-e precisa ter pelo menos um item.'));
+    .send(createProblemDetails(400, 'ITENS_OBRIGATORIOS', 'Sem itens', 'O documento precisa ter pelo menos um item.'));
 }
 
-const chaveIdemp = `nfe:${chaveLimpa}`;
+const chaveIdemp = doc.chaveIdemp;
 const registroExistente = await db.registroIdempotencia.findUnique({
   where: {
     operacao_id_chave: {
@@ -261,13 +266,8 @@ try {
       ? new Date(`${body.data_emissao.slice(0, 10)}T12:00:00.000Z`)
       : new Date();
 
-  const numeroPedido = body.numero_nota ? `NF ${body.numero_nota}` : null;
-  const obs = [
-    body.observacoes?.trim(),
-    `Importada via NF-e (chave ...${chaveLimpa.slice(-8)})`
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const numeroPedido = doc.numeroPedido;
+  const obs = [body.observacoes?.trim(), doc.obsDocumento].filter(Boolean).join(' · ');
 
   await tx.compraMarca.create({
     data: {
@@ -361,7 +361,7 @@ try {
             tipo: 'EAN',
             valor: eanLimpo,
             chave_unica: chaveUnicaEan,
-            fonte: 'NFE'
+            fonte: doc.fonteCodigo
           }
         });
         codigosAprendidos += 1;
@@ -388,7 +388,7 @@ try {
             tipo: tipoCod,
             valor: valorCod,
             chave_unica: null,
-            fonte: 'NFE'
+            fonte: doc.fonteCodigo
           }
         });
         codigosAprendidos += 1;
@@ -482,7 +482,7 @@ try {
   // Issue #31: documento da marca dispensa conferência de caixa — a compra
   // entra recebida, com estoque e reserva imediatos. Divergência é exceção
   // registrada depois (POST /api/compras-marca/:id/divergencia).
-  const recebimento = await receberCompraPorDocumento(tx, session, compraId, 'NFE');
+  const recebimento = await receberCompraPorDocumento(tx, session, compraId, doc.origemRecebimento);
 
   // Cria boletos sugeridos a partir das duplicatas da NF-e
   let boletosCriados = 0;
@@ -495,7 +495,7 @@ try {
           operacao_id: session.operacaoId,
           marca_id: marca.id,
           compra_id: compraId,
-          descricao: `${marca.nome} · ${numeroPedido || 'NF-e'}${body.duplicatas.length > 1 ? ` (${dup.numero})` : ''}`,
+          descricao: `${marca.nome} · ${numeroPedido || doc.rotuloDocumento}${body.duplicatas.length > 1 ? ` (${dup.numero})` : ''}`,
           valor_centavos: Math.round(dup.valor_centavos),
           vencimento: new Date(`${dup.vencimento.slice(0, 10)}T12:00:00.000Z`),
           status: 'ABERTO'
@@ -522,8 +522,8 @@ try {
       operacao_id: session.operacaoId,
       operador_id: session.operadorId,
       operador_nome: session.operadorNome,
-      acao: 'IMPORTACAO_NFE',
-      detalhes: `NF-e ${numeroPedido || chaveLimpa.slice(-8)} (${marca.nome}): ${body.itens.length} item(ns), ${produtosCriados} novo(s), ${codigosAprendidos} código(s) aprendido(s), ${boletosCriados} boleto(s).`
+      acao: doc.acaoAuditoria,
+      detalhes: `${doc.rotuloDocumento} ${numeroPedido ?? ''} (${marca.nome}): ${body.itens.length} item(ns), ${produtosCriados} novo(s), ${codigosAprendidos} código(s) aprendido(s), ${boletosCriados} boleto(s).`
     }
   });
 
@@ -563,4 +563,172 @@ try {
 }
 
 return reply.status(201).send(resultado);
+}
+
+
+export async function confirmarImportacaoNfe(
+  fastify: FastifyInstance,
+  request: FastifyRequest<{ Body: ConfirmarNfeBody }>,
+  reply: FastifyReply
+) {
+  const chaveLimpa = (request.body?.chave_acesso ?? '').replace(/\D/g, '');
+  if (chaveLimpa.length !== 44) {
+    return reply
+      .status(400)
+      .type('application/problem+json')
+      .send(createProblemDetails(400, 'CHAVE_INVALIDA', 'Chave da NF-e inválida', 'A chave de acesso deve ter 44 dígitos.'));
+  }
+  return confirmarDocumentoCompra(fastify, request, reply, {
+    chaveIdemp: `nfe:${chaveLimpa}`,
+    numeroPedido: request.body.numero_nota ? `NF ${request.body.numero_nota}` : null,
+    obsDocumento: `Importada via NF-e (chave ...${chaveLimpa.slice(-8)})`,
+    origemRecebimento: 'NFE',
+    fonteCodigo: 'NFE',
+    acaoAuditoria: 'IMPORTACAO_NFE',
+    rotuloDocumento: 'NF-e',
+    recursoIdemp: 'nfe_importacao'
+  });
+}
+
+export interface ConfirmarExtratoBody extends Omit<ConfirmarNfeBody, 'chave_acesso'> {
+  numero_pedido: string;
+  ciclo?: string | null;
+}
+
+export async function confirmarImportacaoExtrato(
+  fastify: FastifyInstance,
+  request: FastifyRequest<{ Body: ConfirmarExtratoBody }>,
+  reply: FastifyReply
+) {
+  const numeroPedido = (request.body?.numero_pedido ?? '').replace(/\D/g, '');
+  if (!numeroPedido) {
+    return reply
+      .status(400)
+      .type('application/problem+json')
+      .send(createProblemDetails(400, 'PEDIDO_INVALIDO', 'Número do pedido inválido', 'O extrato precisa do número do pedido.'));
+  }
+  const adaptado = {
+    ...request,
+    body: { ...request.body, chave_acesso: '', numero_nota: null }
+  } as FastifyRequest<{ Body: ConfirmarNfeBody }>;
+  return confirmarDocumentoCompra(fastify, adaptado, reply, {
+    chaveIdemp: `extrato-boticario:${numeroPedido}`,
+    numeroPedido: `Pedido ${numeroPedido}`,
+    obsDocumento: `Importada via extrato de pedido${request.body.ciclo ? ` (ciclo ${request.body.ciclo})` : ''}`,
+    origemRecebimento: 'EXTRATO_BOTICARIO',
+    fonteCodigo: 'EXTRATO',
+    acaoAuditoria: 'IMPORTACAO_EXTRATO',
+    rotuloDocumento: 'Extrato',
+    recursoIdemp: 'extrato_importacao'
+  });
+}
+
+
+export interface PreviaExtratoBody {
+  texto_pdf?: string;
+}
+
+/** Prévia do extrato de pedido (issue #28): parse em memória, idempotência
+ * pelo número do pedido, casamento pelo código da revista e parcelas. */
+export async function previaImportacaoExtrato(
+  request: FastifyRequest<{ Body: PreviaExtratoBody }>,
+  reply: FastifyReply
+) {
+  const session = request.session!;
+  const db = request.tenantPrisma!;
+  const textoPdf = request.body?.texto_pdf;
+  if (!textoPdf || typeof textoPdf !== 'string') {
+    return reply
+      .status(400)
+      .type('application/problem+json')
+      .send(createProblemDetails(400, 'ARQUIVO_OBRIGATORIO', 'Extrato não enviado', 'Selecione o PDF do extrato de pedido.'));
+  }
+  if (Buffer.byteLength(textoPdf, 'utf8') > MAX_XML_BYTES) {
+    return reply
+      .status(413)
+      .type('application/problem+json')
+      .send(createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.'));
+  }
+
+  const extrato = parsearTextoExtratoBoticario(textoPdf);
+  const jaImportado = await db.registroIdempotencia.findUnique({
+    where: {
+      operacao_id_chave: {
+        operacao_id: session.operacaoId,
+        chave: `extrato-boticario:${extrato.numero_pedido}`
+      }
+    }
+  });
+  let compraExistenteId: string | null = null;
+  if (jaImportado) {
+    try {
+      compraExistenteId = JSON.parse(jaImportado.resposta_json)?.compra_id ?? null;
+    } catch {
+      compraExistenteId = null;
+    }
+  }
+
+  const [marcas, produtos, itensAguardando] = await Promise.all([
+    db.marca.findMany({ orderBy: { nome: 'asc' } }),
+    db.produto.findMany({ include: { codigos: true }, orderBy: { nome: 'asc' } }),
+    db.itemConta.findMany({
+      where: { status_entrega: 'AGUARDANDO_FABRICA' },
+      select: { produto_id: true, quantidade: true }
+    })
+  ]);
+  const encomendasPorProduto = new Map<string, number>();
+  for (const it of itensAguardando) {
+    encomendasPorProduto.set(it.produto_id, (encomendasPorProduto.get(it.produto_id) ?? 0) + it.quantidade);
+  }
+
+  const marcasGrupo = ['o boticario', 'eudora', 'quem disse', 'o.u.i', 'oui'];
+  const marcaSugerida =
+    marcas.find((m) => marcasGrupo.some((g) => m.nome.toLowerCase().includes(g))) ?? null;
+
+  const itens = extrato.itens_detalhe.map((item) => {
+    const sugestao = sugerirCasamentoItemNfe(
+      { ean: null, codigo_produto: item.codigo_revista ?? '', descricao: item.descricao },
+      produtos
+    );
+    const produtoSugerido = sugestao ? produtos.find((prod) => prod.id === sugestao.produto_id) : null;
+    return {
+      ...item,
+      codigo_produto: item.codigo_revista,
+      ean: null,
+      sugestao_produto_id: sugestao?.produto_id ?? null,
+      sugestao_confianca: sugestao?.confianca ?? null,
+      sugestao_motivo: sugestao?.motivo ?? null,
+      preco_venda_sugerido_centavos:
+        produtoSugerido?.preco_venda_centavos ?? item.preco_revenda_centavos ?? item.custo_real_unitario_centavos,
+      encomendas_aguardando: sugestao ? (encomendasPorProduto.get(sugestao.produto_id) ?? 0) : 0
+    };
+  });
+
+  return reply.send({
+    origem: 'EXTRATO_BOTICARIO',
+    ja_importada: Boolean(jaImportado),
+    compra_existente_id: compraExistenteId,
+    extrato: {
+      numero_pedido: extrato.numero_pedido,
+      data_pedido: extrato.data,
+      ciclo: extrato.ciclo,
+      total_produtos_centavos: extrato.total_produtos_centavos,
+      valor_total_centavos: extrato.valor_total_centavos,
+      lucro_sugerido_centavos: extrato.lucro_sugerido_centavos,
+      duplicatas: extrato.parcelas
+    },
+    marca_sugerida_id: marcaSugerida?.id ?? null,
+    marcas: marcas.map((m) => ({ id: m.id, nome: m.nome, percentual_padrao: m.percentual_padrao })),
+    produtos: produtos.map((prod) => ({
+      id: prod.id,
+      nome: prod.nome,
+      variante: prod.variante,
+      marca_id: prod.marca_id,
+      codigo_barras: prod.codigo_barras,
+      codigo_revista: prod.codigo_revista,
+      preco_venda_centavos: prod.preco_venda_centavos,
+      encomendas_aguardando: encomendasPorProduto.get(prod.id) ?? 0
+    })),
+    itens
+  });
 }
