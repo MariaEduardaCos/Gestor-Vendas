@@ -41,10 +41,14 @@ export interface EncomendaListagem {
 /** GET /api/compras-marca */
 export interface CompraListagem {
   id: string;
+  marca_id?: string;
   marca_nome: string;
+  marca_pedido_minimo_centavos?: number | null;
   numero_pedido: string | null;
   observacoes: string | null;
   status: string;
+  pode_editar_itens?: boolean;
+  pode_cancelar?: boolean;
   data_pedido: string;
   quantidade_total_itens: number;
   quantidade_itens_clientes: number;

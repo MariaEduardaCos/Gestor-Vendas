@@ -9,6 +9,7 @@ import {
 interface MarcaBody {
   nome: string;
   percentual_padrao?: number | null;
+  pedido_minimo_centavos?: number | null;
 }
 
 interface MarcasQuery {
@@ -22,7 +23,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
     '/api/marcas',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
-      const { nome, percentual_padrao } = request.body || {};
+      const { nome, percentual_padrao, pedido_minimo_centavos } = request.body || {};
       const session = request.session!;
 
       let marcaDomain: Marca;
@@ -31,7 +32,8 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
           id: gerarUuidV7(),
           operacaoId: session.operacaoId,
           nome,
-          percentualPadrao: percentual_padrao
+          percentualPadrao: percentual_padrao,
+          pedidoMinimoCentavos: pedido_minimo_centavos
         });
       } catch (err: any) {
         if (err.problem) {
@@ -48,6 +50,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
           operacao_id: session.operacaoId,
           nome: marcaDomain.nome,
           percentual_padrao: marcaDomain.percentualPadrao,
+          pedido_minimo_centavos: marcaDomain.pedidoMinimoCentavos,
           criado_em: new Date(marcaDomain.criadoEm),
           atualizado_em: new Date(marcaDomain.atualizadoEm)
         }
@@ -71,6 +74,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
         operacao_id: marca.operacao_id,
         nome: marca.nome,
         percentual_padrao: marca.percentual_padrao,
+        pedido_minimo_centavos: marca.pedido_minimo_centavos,
         criado_em: marca.criado_em.toISOString(),
         atualizado_em: marca.atualizado_em.toISOString()
       });
@@ -120,6 +124,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
           operacao_id: m.operacao_id,
           nome: m.nome,
           percentual_padrao: m.percentual_padrao,
+          pedido_minimo_centavos: m.pedido_minimo_centavos,
           catalogo_ciclo: m.catalogo_ciclo,
           catalogo_atualizado_em: m.catalogo_atualizado_em?.toISOString() ?? null,
           quantidade_produtos: m._count.produtos,
@@ -157,6 +162,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
         operacao_id: marca.operacao_id,
         nome: marca.nome,
         percentual_padrao: marca.percentual_padrao,
+        pedido_minimo_centavos: marca.pedido_minimo_centavos,
         criado_em: marca.criado_em.toISOString(),
         atualizado_em: marca.atualizado_em.toISOString()
       });
@@ -169,7 +175,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
     { preHandler: fastify.requireSession },
     async (request, reply) => {
       const { id } = request.params;
-      const { nome, percentual_padrao } = request.body || {};
+      const { nome, percentual_padrao, pedido_minimo_centavos } = request.body || {};
       const session = request.session!;
 
       const existente = await request.tenantPrisma.marca.findUnique({
@@ -194,13 +200,15 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
           operacaoId: existente.operacao_id,
           nome: existente.nome,
           percentualPadrao: existente.percentual_padrao,
+          pedidoMinimoCentavos: existente.pedido_minimo_centavos,
           criadoEm: existente.criado_em.toISOString(),
           atualizadoEm: existente.atualizado_em.toISOString()
         });
 
         marcaDomain.atualizar({
           nome,
-          percentualPadrao: percentual_padrao
+          percentualPadrao: percentual_padrao,
+          pedidoMinimoCentavos: pedido_minimo_centavos
         });
       } catch (err: any) {
         if (err.problem) {
@@ -216,6 +224,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
         data: {
           nome: marcaDomain.nome,
           percentual_padrao: marcaDomain.percentualPadrao,
+          pedido_minimo_centavos: marcaDomain.pedidoMinimoCentavos,
           atualizado_em: new Date()
         }
       });
@@ -238,6 +247,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
         operacao_id: atualizada.operacao_id,
         nome: atualizada.nome,
         percentual_padrao: atualizada.percentual_padrao,
+        pedido_minimo_centavos: atualizada.pedido_minimo_centavos,
         criado_em: atualizada.criado_em.toISOString(),
         atualizado_em: atualizada.atualizado_em.toISOString()
       });

@@ -7,20 +7,45 @@ import { EspelhoPedido, type LinhaEspelho } from '../components/EspelhoPedido';
 import { useAcoes } from '../app/AcoesContext';
 import { Botao, CabecalhoPagina, Cartao, EstadoCarregamento, Filtros, Situacao } from '../layout/ui';
 import { DataTable } from '../components/ui/data-table';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import type { CompraListagem } from '../types/gestao';
 
-type Filtro = 'chegar' | 'conferidos' | 'todos';
+type Filtro = 'chegar' | 'conferidos' | 'cancelados' | 'todos';
 
 export function PedidosPage() {
   const navigate = useNavigate();
+  const { token, notificarAlteracao } = useSessao();
   const acoes = useAcoes();
   const [filtro, setFiltro] = useState<Filtro>('chegar');
-  const { dados, carregando, erro , recarregar } = useApiGet<CompraListagem[]>('/compras-marca');
+  const { dados, carregando, erro, recarregar } = useApiGet<CompraListagem[]>('/compras-marca');
   const [espelhoDe, setEspelhoDe] = useState<CompraListagem | null>(null);
+  const [cancelandoDe, setCancelandoDe] = useState<CompraListagem | null>(null);
+  const [processandoCancelamento, setProcessandoCancelamento] = useState(false);
 
-  const lista = (dados ?? []).filter((p) =>
-    filtro === 'todos' ? true : filtro === 'conferidos' ? p.status === 'CONFERIDA' : p.status !== 'CONFERIDA' && p.status !== 'CANCELADA'
-  );
+  const lista = (dados ?? []).filter((p) => {
+    if (filtro === 'todos') return true;
+    if (filtro === 'conferidos') return p.status === 'CONFERIDA';
+    if (filtro === 'cancelados') return p.status === 'CANCELADA';
+    return p.status !== 'CONFERIDA' && p.status !== 'CANCELADA';
+  });
+
+  const confirmarCancelamento = async () => {
+    if (!cancelandoDe) return;
+    setProcessandoCancelamento(true);
+    try {
+      await apiFetch(`/compras-marca/${cancelandoDe.id}/cancelar`, token, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      setCancelandoDe(null);
+      notificarAlteracao();
+      acoes.avisar('Pedido cancelado. As encomendas vinculadas voltaram para as pendências.');
+    } catch (e) {
+      acoes.avisar((e as Error).message || 'Não foi possível cancelar o pedido.');
+    } finally {
+      setProcessandoCancelamento(false);
+    }
+  };
 
   const colunas = useMemo<ColumnDef<CompraListagem, unknown>[]>(
     () => [
@@ -68,25 +93,56 @@ export function PedidosPage() {
         cell: ({ row }) => <Situacao codigo={row.original.status} />
       },
       {
-        id: 'espelho',
-        header: 'Espelho',
+        id: 'acoes',
+        header: 'Ações',
         enableSorting: false,
         meta: { align: 'right' },
-        cell: ({ row }) => (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEspelhoDe(row.original);
-            }}
-            className="min-h-[38px] px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-meta font-semibold text-ink-primary whitespace-nowrap"
-          >
-            Ver espelho
-          </button>
-        )
+        cell: ({ row }) => {
+          const p = row.original;
+          const podeEditar = p.pode_editar_itens ?? p.status === 'PEDIDO_REGISTRADO';
+          const podeCancelar = p.pode_cancelar ?? p.status === 'PEDIDO_REGISTRADO';
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEspelhoDe(p);
+                }}
+                className="min-h-[38px] px-3 rounded-md border border-border-strong bg-surface-raised hover:bg-surface-sunken text-meta font-semibold text-ink-primary whitespace-nowrap"
+              >
+                Espelho
+              </button>
+              {podeEditar && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    acoes.editarPedidoMarca(p.id);
+                  }}
+                  className="min-h-[38px] px-3 rounded-md border border-brand-primary/40 bg-brand-subtle/40 hover:bg-brand-subtle text-meta font-semibold text-brand-primary whitespace-nowrap"
+                >
+                  Editar
+                </button>
+              )}
+              {podeCancelar && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCancelandoDe(p);
+                  }}
+                  className="min-h-[38px] px-3 rounded-md border border-status-alert/40 bg-status-alert-bg/50 hover:bg-status-alert-bg text-meta font-semibold text-status-alert whitespace-nowrap"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+          );
+        }
       }
     ],
-    []
+    [acoes]
   );
 
   return (
@@ -109,6 +165,7 @@ export function PedidosPage() {
           opcoes={[
             { valor: 'chegar', rotulo: 'A chegar' },
             { valor: 'conferidos', rotulo: 'Conferidos' },
+            { valor: 'cancelados', rotulo: 'Cancelados' },
             { valor: 'todos', rotulo: 'Todos' }
           ]}
         />
@@ -120,35 +177,81 @@ export function PedidosPage() {
             columns={colunas}
             getRowId={(p) => p.id}
             initialSorting={[{ id: 'data_pedido', desc: true }]}
-            onRowClick={(p) => acoes.conferirCaixa(p.id)}
-            renderMobileCard={(p) => (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-ink-primary">
-                    {p.marca_nome}
-                    {p.numero_pedido ? ` · nº ${p.numero_pedido}` : ''}
-                  </span>
-                  <Situacao codigo={p.status} />
+            onRowClick={(p) => {
+              if (p.status !== 'CANCELADA') acoes.conferirCaixa(p.id);
+            }}
+            renderMobileCard={(p) => {
+              const podeEditar = p.pode_editar_itens ?? p.status === 'PEDIDO_REGISTRADO';
+              const podeCancelar = p.pode_cancelar ?? p.status === 'PEDIDO_REGISTRADO';
+              return (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink-primary">
+                      {p.marca_nome}
+                      {p.numero_pedido ? ` · nº ${p.numero_pedido}` : ''}
+                    </span>
+                    <Situacao codigo={p.status} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-ink-secondary">
+                    <span>{formatarData(p.data_pedido)} · {p.quantidade_total_itens} itens · {formatarReais(p.custo_total_centavos)}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEspelhoDe(p);
+                        }}
+                        className="px-2.5 min-h-[36px] rounded-md border border-border-strong text-ink-primary font-semibold"
+                      >
+                        Espelho
+                      </button>
+                      {podeEditar && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            acoes.editarPedidoMarca(p.id);
+                          }}
+                          className="px-2.5 min-h-[36px] rounded-md border border-brand-primary/40 text-brand-primary font-semibold"
+                        >
+                          Editar
+                        </button>
+                      )}
+                      {podeCancelar && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCancelandoDe(p);
+                          }}
+                          className="px-2.5 min-h-[36px] rounded-md border border-status-alert/40 text-status-alert font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-meta text-ink-secondary">
-                  <span>{formatarData(p.data_pedido)} · {p.quantidade_total_itens} itens</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEspelhoDe(p);
-                    }}
-                    className="px-2.5 min-h-[36px] rounded-md border border-border-strong text-ink-primary font-semibold"
-                  >
-                    Ver espelho
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            }}
           />
         </EstadoCarregamento>
       </Cartao>
       {espelhoDe && <JanelaEspelho pedido={espelhoDe} onFechar={() => setEspelhoDe(null)} />}
+      <ConfirmDialog
+        open={Boolean(cancelandoDe)}
+        titulo="Cancelar pedido à marca?"
+        descricao={
+          cancelandoDe
+            ? `O pedido para ${cancelandoDe.marca_nome}${cancelandoDe.numero_pedido ? ` (nº ${cancelandoDe.numero_pedido})` : ''} será cancelado e as encomendas das clientes voltarão automaticamente para a lista de pendências.`
+            : ''
+        }
+        rotuloConfirmar="Sim, cancelar pedido"
+        destrutivo
+        carregando={processandoCancelamento}
+        onConfirmar={confirmarCancelamento}
+        onCancelar={() => setCancelandoDe(null)}
+      />
     </>
   );
 }

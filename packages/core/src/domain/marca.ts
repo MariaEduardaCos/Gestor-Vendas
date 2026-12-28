@@ -6,6 +6,7 @@ export interface MarcaProps {
   operacaoId: string;
   nome: string;
   percentualPadrao?: number | null;
+  pedidoMinimoCentavos?: number | null;
   criadoEm?: string;
   atualizadoEm?: string;
 }
@@ -15,6 +16,7 @@ export class Marca {
   public readonly operacaoId: string;
   public nome: string;
   public percentualPadrao: number | null;
+  public pedidoMinimoCentavos: number | null;
   public readonly criadoEm: string;
   public atualizadoEm: string;
 
@@ -35,11 +37,20 @@ export class Marca {
       }
     }
 
+    let pedidoMinimo: number | null = null;
+    if (props.pedidoMinimoCentavos !== undefined && props.pedidoMinimoCentavos !== null) {
+      pedidoMinimo = Number(props.pedidoMinimoCentavos);
+      if (!Number.isInteger(pedidoMinimo) || pedidoMinimo < 0) {
+        throw badRequestError('O pedido mínimo da marca deve ser um valor inteiro em centavos maior ou igual a zero.');
+      }
+    }
+
     const agora = new Date().toISOString();
     this.id = props.id ?? gerarUuidV7();
     this.operacaoId = props.operacaoId.trim();
     this.nome = props.nome.trim();
     this.percentualPadrao = percentual;
+    this.pedidoMinimoCentavos = pedidoMinimo;
     this.criadoEm = props.criadoEm ?? agora;
     this.atualizadoEm = props.atualizadoEm ?? agora;
   }
@@ -47,6 +58,7 @@ export class Marca {
   public atualizar(dados: {
     nome?: string;
     percentualPadrao?: number | null;
+    pedidoMinimoCentavos?: number | null;
   }): void {
     if (dados.nome !== undefined) {
       if (!dados.nome || dados.nome.trim().length === 0) {
@@ -67,6 +79,18 @@ export class Marca {
       }
     }
 
+    if (dados.pedidoMinimoCentavos !== undefined) {
+      if (dados.pedidoMinimoCentavos === null) {
+        this.pedidoMinimoCentavos = null;
+      } else {
+        const pedidoMinimo = Number(dados.pedidoMinimoCentavos);
+        if (!Number.isInteger(pedidoMinimo) || pedidoMinimo < 0) {
+          throw badRequestError('O pedido mínimo da marca deve ser um valor inteiro em centavos maior ou igual a zero.');
+        }
+        this.pedidoMinimoCentavos = pedidoMinimo;
+      }
+    }
+
     this.atualizadoEm = new Date().toISOString();
   }
 
@@ -76,6 +100,7 @@ export class Marca {
       operacaoId: this.operacaoId,
       nome: this.nome,
       percentualPadrao: this.percentualPadrao,
+      pedidoMinimoCentavos: this.pedidoMinimoCentavos,
       criadoEm: this.criadoEm,
       atualizadoEm: this.atualizadoEm
     };

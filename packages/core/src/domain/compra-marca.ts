@@ -25,6 +25,109 @@ export function quantidadeAindaPedivel(quantidadeAguardando: number, quantidadeJ
   return Math.max(0, quantidadeAguardando - quantidadeJaPedida);
 }
 
+export interface ItemResumoComercialPedido {
+  quantidade: number;
+  custoUnitarioCentavos: number | null;
+  precoVendaCentavos?: number | null;
+}
+
+export interface ResumoComercialPedido {
+  quantidadeTotal: number;
+  custoTotalCentavos: number;
+  temCustoParcial: boolean;
+  receitaPrevistaCentavos: number;
+  margemEstimadaCentavos: number;
+  margemPercentual: number | null;
+  pedidoMinimoCentavos: number | null;
+  faltaParaMinimoCentavos: number;
+  atingiuMinimo: boolean;
+  progressoMinimoPercentual: number;
+}
+
+/**
+ * Calcula custo, receita prevista, margem estimada e progresso em relação ao
+ * pedido mínimo da marca (issue #16, Bloco C).
+ */
+export function calcularResumoComercialPedido(
+  itens: ItemResumoComercialPedido[],
+  pedidoMinimoCentavos?: number | null
+): ResumoComercialPedido {
+  let quantidadeTotal = 0;
+  let custoTotalCentavos = 0;
+  let temCustoParcial = false;
+  let receitaPrevistaCentavos = 0;
+
+  for (const item of itens) {
+    if (item.quantidade <= 0) continue;
+    quantidadeTotal += item.quantidade;
+    if (item.custoUnitarioCentavos === null || item.custoUnitarioCentavos === undefined) {
+      temCustoParcial = true;
+    } else {
+      custoTotalCentavos += item.custoUnitarioCentavos * item.quantidade;
+    }
+    if (item.precoVendaCentavos !== null && item.precoVendaCentavos !== undefined && item.precoVendaCentavos > 0) {
+      receitaPrevistaCentavos += item.precoVendaCentavos * item.quantidade;
+    }
+  }
+
+  const margemEstimadaCentavos = receitaPrevistaCentavos - custoTotalCentavos;
+  const margemPercentual =
+    receitaPrevistaCentavos > 0 && !temCustoParcial
+      ? Math.round((margemEstimadaCentavos / receitaPrevistaCentavos) * 1000) / 10
+      : null;
+
+  const minimo = pedidoMinimoCentavos && pedidoMinimoCentavos > 0 ? pedidoMinimoCentavos : null;
+  const faltaParaMinimoCentavos = minimo ? Math.max(0, minimo - custoTotalCentavos) : 0;
+  const atingiuMinimo = !minimo || custoTotalCentavos >= minimo;
+  const progressoMinimoPercentual = minimo
+    ? Math.min(100, Math.round((custoTotalCentavos / minimo) * 100))
+    : 100;
+
+  return {
+    quantidadeTotal,
+    custoTotalCentavos,
+    temCustoParcial,
+    receitaPrevistaCentavos,
+    margemEstimadaCentavos,
+    margemPercentual,
+    pedidoMinimoCentavos: minimo,
+    faltaParaMinimoCentavos,
+    atingiuMinimo,
+    progressoMinimoPercentual
+  };
+}
+
+type ItemConferenciaEstado = {
+  quantidade_recebida?: number;
+  quantidadeRecebida?: number;
+  quantidade_cancelada_falta?: number;
+  quantidadeCanceladaFalta?: number;
+};
+
+function temMovimentoConferencia(itens: ItemConferenciaEstado[]): boolean {
+  return itens.some((it) => {
+    const rec = it.quantidade_recebida ?? it.quantidadeRecebida ?? 0;
+    const falta = it.quantidade_cancelada_falta ?? it.quantidadeCanceladaFalta ?? 0;
+    return rec > 0 || falta > 0;
+  });
+}
+
+/** Pedido só pode ser cancelado antes de qualquer conferência ou falta registrada. */
+export function compraPodeSerCancelada(compra: {
+  status: string;
+  itens: ItemConferenciaEstado[];
+}): boolean {
+  return compra.status === 'PEDIDO_REGISTRADO' && !temMovimentoConferencia(compra.itens);
+}
+
+/** Itens do pedido só podem ser alterados antes de qualquer conferência ou falta registrada. */
+export function compraPodeEditarItens(compra: {
+  status: string;
+  itens: ItemConferenciaEstado[];
+}): boolean {
+  return compra.status === 'PEDIDO_REGISTRADO' && !temMovimentoConferencia(compra.itens);
+}
+
 export interface DestinacaoNominal {
   tipo: DestinacaoItemCompra;
   quantidade: number;

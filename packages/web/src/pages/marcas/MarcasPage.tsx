@@ -10,6 +10,7 @@ export interface MarcaDTO {
   id: string;
   nome: string;
   percentual_padrao: number | null;
+  pedido_minimo_centavos?: number | null;
   catalogo_ciclo: string | null;
   catalogo_atualizado_em: string | null;
   quantidade_produtos: number;
@@ -38,26 +39,51 @@ export function MarcasPage() {
   const [outraNome, setOutraNome] = useState('');
   const [outraPercentual, setOutraPercentual] = useState('30');
   const [percentuais, setPercentuais] = useState<Record<string, string>>({});
+  const [minimos, setMinimos] = useState<Record<string, string>>({});
   const [salvando, setSalvando] = useState(false);
 
   useEffect(() => {
     setPercentuais(Object.fromEntries(minhas.map((m) => [m.id, m.percentual_padrao != null ? String(m.percentual_padrao) : ''])));
+    setMinimos(
+      Object.fromEntries(
+        minhas.map((m) => [
+          m.id,
+          m.pedido_minimo_centavos != null && m.pedido_minimo_centavos > 0
+            ? (m.pedido_minimo_centavos / 100).toFixed(2).replace('.', ',')
+            : ''
+        ])
+      )
+    );
   }, [dados]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const escolha = (nome: string, sugerido: number): Escolha => escolhas[nome] ?? { marcada: false, percentual: String(sugerido) };
   const paraNumero = (s: string) => (s.trim() === '' ? null : Number(s.replace(',', '.')));
+  const paraCentavos = (s: string) => {
+    if (s.trim() === '') return null;
+    const n = Number(s.replace(/\./g, '').replace(',', '.'));
+    return Number.isNaN(n) ? Number.NaN : Math.round(n * 100);
+  };
 
   const salvar = async () => {
     const novas = disponiveis
       .filter((c) => escolha(c.nome, c.percentualSugerido).marcada)
       .map((c) => ({ nome: c.nome, percentual_padrao: paraNumero(escolha(c.nome, c.percentualSugerido).percentual) }));
     if (outraNome.trim()) novas.push({ nome: outraNome.trim(), percentual_padrao: paraNumero(outraPercentual) });
-    const alteradas = minhas.filter((m) => paraNumero(percentuais[m.id] ?? '') !== m.percentual_padrao);
+    const alteradas = minhas.filter(
+      (m) =>
+        paraNumero(percentuais[m.id] ?? '') !== m.percentual_padrao ||
+        paraCentavos(minimos[m.id] ?? '') !== (m.pedido_minimo_centavos ?? null)
+    );
 
     const invalida = [...novas.map((n) => n.percentual_padrao), ...alteradas.map((m) => paraNumero(percentuais[m.id] ?? ''))].some(
       (p) => p !== null && (Number.isNaN(p) || p < 0 || p > 100)
     );
     if (invalida) return avisar('O percentual precisa ser um número entre 0 e 100.');
+    const minimoInvalido = alteradas.some((m) => {
+      const c = paraCentavos(minimos[m.id] ?? '');
+      return c !== null && (Number.isNaN(c) || c < 0);
+    });
+    if (minimoInvalido) return avisar('O pedido mínimo precisa ser um valor em reais maior ou igual a zero.');
     if (novas.length === 0 && alteradas.length === 0) return avisar('Nada para salvar.');
 
     setSalvando(true);
@@ -66,13 +92,17 @@ export function MarcasPage() {
       for (const m of alteradas) {
         await apiFetch(`/marcas/${m.id}`, token, {
           method: 'PUT',
-          body: JSON.stringify({ nome: m.nome, percentual_padrao: paraNumero(percentuais[m.id] ?? '') })
+          body: JSON.stringify({
+            nome: m.nome,
+            percentual_padrao: paraNumero(percentuais[m.id] ?? ''),
+            pedido_minimo_centavos: paraCentavos(minimos[m.id] ?? '')
+          })
         });
       }
       setEscolhas({});
       setOutraNome('');
       notificarAlteracao();
-      avisar('Marcas salvas. O percentual será usado automaticamente nos produtos novos.');
+      avisar('Marcas salvas. Comissão e pedido mínimo serão usados automaticamente nos pedidos.');
     } catch (e) {
       avisar((e as Error).message);
     } finally {
@@ -98,6 +128,23 @@ export function MarcasPage() {
               <div className="flex items-start justify-between gap-2">
                 <p className="text-title-md font-bold">{m.nome}</p>
                 <CampoPercentual valor={percentuais[m.id] ?? ''} onChange={(v) => setPercentuais((p) => ({ ...p, [m.id]: v }))} rotulo={`Comissão ${m.nome}`} />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-meta text-ink-secondary" htmlFor={`minimo-${m.id}`}>
+                  Pedido mínimo (opcional)
+                </label>
+                <span className="flex items-center gap-1">
+                  <span className="text-meta text-ink-secondary">R$</span>
+                  <input
+                    id={`minimo-${m.id}`}
+                    value={minimos[m.id] ?? ''}
+                    onChange={(e) => setMinimos((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    aria-label={`Pedido mínimo ${m.nome}`}
+                    className="w-24 min-h-[38px] px-2 text-right rounded-md border border-border-strong bg-surface-raised tabular-nums text-body-sm"
+                  />
+                </span>
               </div>
               <p className="text-meta text-ink-secondary">
                 {m.catalogo_ciclo
