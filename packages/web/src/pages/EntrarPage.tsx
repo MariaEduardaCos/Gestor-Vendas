@@ -125,7 +125,7 @@ export function EntrarPage() {
     <div className="min-h-screen bg-surface-base text-ink-primary flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-sm flex flex-col gap-5">
         <div className="text-center">
-          <p className="text-title-lg font-bold text-brand-primary">ConsultoraSync</p>
+          <h1 className="text-title-lg font-bold text-brand-primary">ConsultoraSync</h1>
           <p className="text-body-md text-ink-secondary">Gestão de revenda</p>
         </div>
 
@@ -141,7 +141,7 @@ export function EntrarPage() {
                   setModo(m);
                   setErro(null);
                 }}
-                className={`min-h-[40px] rounded text-label-strong ${modo === m ? 'bg-surface-raised text-brand-primary shadow-sm' : 'text-ink-secondary'}`}
+                className={`min-h-[44px] rounded text-label-strong ${modo === m ? 'bg-surface-raised text-brand-primary shadow-sm' : 'text-ink-secondary'}`}
               >
                 {m === 'entrar' ? 'Entrar' : 'Primeiro acesso'}
               </button>

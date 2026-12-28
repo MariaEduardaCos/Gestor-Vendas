@@ -87,8 +87,9 @@ export function calcularCobranca(
   vencimentos: string[],
   hoje: string
 ): ResumoCobranca {
+  const hojeDia = hoje.slice(0, 10);
   const saldo = Math.max(0, conta.valor_total - conta.total_pago);
-  const datas = [...vencimentos].sort();
+  const datas = vencimentos.map((d) => d.slice(0, 10)).sort();
   const valores = dividirEmParcelas(conta.valor_total, datas.length);
 
   let pagoRestante = conta.total_pago;
@@ -97,13 +98,13 @@ export function calcularCobranca(
     const pago = Math.max(0, Math.min(valor, pagoRestante));
     pagoRestante -= pago;
     const situacao: ParcelaCalculada['situacao'] =
-      pago >= valor ? 'PAGA' : vencimento < hoje ? 'VENCIDA' : pago > 0 ? 'PARCIAL' : 'ABERTA';
+      pago >= valor ? 'PAGA' : vencimento < hojeDia ? 'VENCIDA' : pago > 0 ? 'PARCIAL' : 'ABERTA';
     return { numero: i + 1, vencimento, valor_centavos: valor, pago_centavos: pago, situacao };
   });
 
   const vencidas = parcelas.filter((p) => p.situacao === 'VENCIDA');
   const valorVencido = vencidas.reduce((s, p) => s + p.valor_centavos - p.pago_centavos, 0);
-  const proxima = parcelas.find((p) => p.situacao !== 'PAGA' && p.vencimento >= hoje);
+  const proxima = parcelas.find((p) => p.situacao !== 'PAGA' && p.vencimento >= hojeDia);
 
   let situacao: SituacaoCobranca;
   if (saldo === 0) situacao = 'QUITADA';
@@ -115,7 +116,7 @@ export function calcularCobranca(
     situacao,
     saldo_centavos: saldo,
     valor_vencido_centavos: situacao === 'QUITADA' ? 0 : valorVencido,
-    dias_atraso: vencidas.length > 0 && saldo > 0 ? diasEntre(vencidas[0].vencimento, hoje) : 0,
+    dias_atraso: vencidas.length > 0 && saldo > 0 ? diasEntre(vencidas[0].vencimento, hojeDia) : 0,
     proximo_vencimento: proxima?.vencimento ?? null,
     parcelas
   };
@@ -131,8 +132,10 @@ export function mensagemCobranca(nomeCliente: string, resumo: ResumoCobranca, fo
   const primeiroNome = nomeCliente.trim().split(/\s+/)[0];
   const br = (d: string) => d.split('-').reverse().join('/');
   if (resumo.situacao === 'ATRASADA') {
-    const venc = resumo.parcelas.find((p) => p.situacao === 'VENCIDA')!;
-    return `Oi, ${primeiroNome}! Tudo bem? Passando para lembrar do pagamento de ${formatarReais(resumo.valor_vencido_centavos)} que venceu em ${br(venc.vencimento)}. Se já pagou, me avisa que eu atualizo aqui. Obrigada!`;
+    const venc = resumo.parcelas.find((p) => p.situacao === 'VENCIDA');
+    if (venc) {
+      return `Oi, ${primeiroNome}! Tudo bem? Passando para lembrar do pagamento de ${formatarReais(resumo.valor_vencido_centavos)} que venceu em ${br(venc.vencimento)}. Se já pagou, me avisa que eu atualizo aqui. Obrigada!`;
+    }
   }
   if (resumo.proximo_vencimento) {
     return `Oi, ${primeiroNome}! Tudo bem? Só lembrando que o próximo pagamento vence em ${br(resumo.proximo_vencimento)}. Saldo em aberto: ${formatarReais(resumo.saldo_centavos)}. Obrigada!`;

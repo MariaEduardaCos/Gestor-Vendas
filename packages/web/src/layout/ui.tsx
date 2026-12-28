@@ -4,7 +4,7 @@ export function CabecalhoPagina({ titulo, descricao, acoes }: { titulo: string; 
   return (
     <div className="flex flex-col sm:flex-row sm:items-end gap-3 mb-5">
       <div className="flex-1 min-w-0">
-        <h2 className="text-title-lg font-bold">{titulo}</h2>
+        <h1 className="text-title-lg font-bold">{titulo}</h1>
         {descricao && <p className="text-body-md text-ink-secondary mt-0.5">{descricao}</p>}
       </div>
       {acoes && <div className="flex flex-wrap gap-2">{acoes}</div>}
@@ -214,7 +214,7 @@ export function Filtros<T extends string>({ opcoes, valor, onChange }: {
           role="tab"
           aria-selected={valor === o.valor}
           onClick={() => onChange(o.valor)}
-          className={`whitespace-nowrap min-h-[40px] px-3 rounded-full text-label-strong border transition-colors ${
+          className={`whitespace-nowrap min-h-[44px] md:min-h-[40px] px-3 rounded-full text-label-strong border transition-colors ${
             valor === o.valor ? 'bg-ink-primary text-ink-inverse border-ink-primary' : 'border-border-strong text-ink-secondary hover:bg-surface-sunken'
           }`}
         >

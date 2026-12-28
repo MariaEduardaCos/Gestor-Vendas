@@ -44,7 +44,7 @@ export function HojePage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h2 className="text-title-lg font-bold">{primeiroNome ? `Olá, ${primeiroNome}` : 'Olá'}</h2>
+        <h1 className="text-title-lg font-bold">{primeiroNome ? `Olá, ${primeiroNome}` : 'Olá'}</h1>
         <p className="text-body-md text-ink-secondary">
           {new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}
         </p>

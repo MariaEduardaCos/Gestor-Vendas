@@ -242,14 +242,15 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                     </h3>
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
                         setProdutoParaEditar(p);
                         setProdutoModalAberto(true);
                       }}
-                      className="p-2 text-ink-secondary hover:text-brand-primary text-meta font-semibold rounded-md hover:bg-surface-sunken"
+                      aria-label={`Editar ${p.nome}`}
+                      className="min-h-[44px] md:min-h-[36px] px-2.5 text-ink-secondary hover:text-brand-primary text-meta font-semibold rounded-md hover:bg-surface-sunken inline-flex items-center justify-center"
                       title="Editar Produto"
                     >
                       ✏️ Editar
@@ -257,7 +258,8 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                     <button
                       type="button"
                       onClick={() => handleExcluirProduto(p)}
-                      className="p-2 text-status-alert hover:text-red-700 text-meta font-semibold rounded-md hover:bg-status-alert-bg"
+                      aria-label={`Excluir ${p.nome}`}
+                      className="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] text-status-alert hover:text-red-700 text-meta font-semibold rounded-md hover:bg-status-alert-bg inline-flex items-center justify-center"
                       title="Excluir Produto"
                     >
                       🗑️
