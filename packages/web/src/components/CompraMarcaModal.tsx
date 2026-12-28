@@ -478,7 +478,7 @@ export function CompraMarcaModal({
                             onChange={() => togglePendencia(idx)}
                             className="w-5 h-5 accent-brand-primary cursor-pointer"
                           />
-                          <FotoProduto url={item.imagem_url} tamanho="sm" />
+                          <FotoProduto url={item.imagem_url} nome={item.produto_nome} tamanho="sm" />
                           <div>
                             <p className="text-body-md font-bold text-ink-primary">
                               {item.produto_nome}
@@ -584,7 +584,7 @@ export function CompraMarcaModal({
                         className="flex items-center justify-between bg-surface-raised p-2 rounded border border-border-hairline text-body-sm"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <FotoProduto url={pe.produto.imagem_url} tamanho="sm" />
+                          <FotoProduto url={pe.produto.imagem_url} nome={pe.produto.nome} tamanho="sm" />
                           <div className="min-w-0">
                             <span className="font-bold text-ink-primary">{pe.produto.nome}</span>
                             {pe.produto.variante && <span className="text-ink-muted"> ({pe.produto.variante})</span>}

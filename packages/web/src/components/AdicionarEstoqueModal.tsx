@@ -114,7 +114,7 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
         className="bg-surface-raised border border-border-hairline rounded-t-xl sm:rounded-lg w-full sm:max-w-md shadow-xl p-5 flex flex-col gap-5"
       >
         <div className="flex items-start gap-3">
-          <FotoProduto url={produto.imagem_url} />
+          <FotoProduto url={produto.imagem_url} nome={produto.nome} />
           <div className="flex-1 min-w-0">
             <h2 id="adicionar-estoque-titulo" className="text-title-md font-bold text-ink-primary">
               Adicionar ao estoque

@@ -4,6 +4,7 @@ import type { AlvoRecibo } from '../../types/recibo';
 import { formatarData, formatarReais } from '../../lib/api';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { FotoProduto } from '../../components/FotoProduto';
 
 export interface ContaCardProps {
   conta: ContaDTO;
@@ -191,7 +192,9 @@ export function ContaCard({
                   isCancelado || ocultoNaVisao ? 'opacity-55' : ''
                 }`}
               >
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                  <FotoProduto url={it.produto_imagem_url} nome={it.produto_nome} tamanho="sm" />
+                  <div className="min-w-0">
                   <p className={`text-body-md font-semibold ${isCancelado || ocultoNaVisao ? 'line-through text-ink-muted' : 'text-ink-primary'}`}>
                     {it.quantidade}x {it.produto_nome || 'Produto'}
                   </p>
@@ -199,6 +202,7 @@ export function ContaCard({
                     <span className="tabular-nums">{formatarReais(it.preco_unitario_centavos)} un.</span>
                     <StatusItemBadge status={it.status_entrega} />
                     {ocultoNaVisao && <span className="text-status-waiting font-medium">Fora da cobrança de hoje</span>}
+                  </div>
                   </div>
                 </div>
 

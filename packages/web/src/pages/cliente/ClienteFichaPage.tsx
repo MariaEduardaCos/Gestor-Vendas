@@ -22,6 +22,8 @@ import {
   DialogTitle
 } from '../../components/ui/dialog';
 import { ContaCard } from './ContaCard';
+import { contaConcluida, encomendaConcluida, separarAtivasEHistorico } from './classificacao';
+import { FotoProduto } from '../../components/FotoProduto';
 import { CancelarItemDialog, EstornoDialog, PagamentoDialog } from './ClienteDialogs';
 
 export function ClienteFichaPage() {
@@ -45,6 +47,8 @@ export function ClienteFichaPage() {
   const [excluindo, setExcluindo] = useState(false);
 
   const [visaoSemAguardados, setVisaoSemAguardados] = useState<Record<string, boolean>>({});
+  const [historicoContasAberto, setHistoricoContasAberto] = useState(false);
+  const [historicoEncomendasAberto, setHistoricoEncomendasAberto] = useState(false);
   const [entregandoItemId, setEntregandoItemId] = useState<string | null>(null);
   const [entregandoContaId, setEntregandoContaId] = useState<string | null>(null);
   const [resolvendoExcedenteId, setResolvendoExcedenteId] = useState<string | null>(null);
@@ -406,6 +410,81 @@ export function ClienteFichaPage() {
     );
   }
 
+  // Issue #19: pendência na frente, histórico concluído recolhido (nada some).
+  const contasSeparadas = separarAtivasEHistorico(ficha.contas, contaConcluida);
+  const encomendasSeparadas = separarAtivasEHistorico(ficha.encomendas, encomendaConcluida);
+
+  const renderConta = (conta: ContaDTO) => (
+    <ContaCard
+      key={conta.id}
+      conta={conta}
+      visaoSemAguardados={Boolean(visaoSemAguardados[conta.id])}
+      entregandoItemId={entregandoItemId}
+      entregandoContaId={entregandoContaId}
+      resolvendoExcedenteId={resolvendoExcedenteId}
+      onAlternarVisao={() => setVisaoSemAguardados((prev) => ({ ...prev, [conta.id]: !prev[conta.id] }))}
+      onAbrirPagamento={(c, sugerido) => {
+        setContaParaPagar(c);
+        setValorPagamento((sugerido / 100).toFixed(2));
+        setFormaPagamento('PIX');
+        setTaxaCartao('');
+      }}
+      onEntregarItem={handleEntregarItem}
+      onEntregarTudo={handleEntregarTudo}
+      onSolicitarCancelamento={(alvo) => {
+        setItemParaCancelar(alvo);
+        setMotivoCancelamento('');
+      }}
+      onSolicitarEstorno={(alvo) => {
+        setPagamentoParaEstornar(alvo);
+        setMotivoEstorno('');
+      }}
+      onResolverExcedente={handleResolverExcedente}
+      onAbrirRecibo={setReciboAlvo}
+    />
+  );
+
+  const renderEncomenda = (enc: (typeof ficha.encomendas)[number]) => (
+    <div key={enc.id} className="rounded-lg border border-border-hairline bg-surface-base p-4 flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-body-md font-bold text-ink-primary">{enc.descricao || 'Encomenda'}</p>
+          <p className="text-meta text-ink-muted">Pedida em {formatarData(enc.criado_em)}</p>
+        </div>
+        <EncomendaStatusBadge status={enc.status} />
+      </div>
+      {enc.itens && enc.itens.length > 0 && (
+        <div className="pt-2 border-t border-border-hairline divide-y divide-border-hairline/60">
+          {enc.itens.map((it) => (
+            <div key={it.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
+              <span className="flex items-center gap-2 min-w-0 text-ink-primary">
+                <FotoProduto url={it.produto_imagem_url} nome={it.produto_nome} tamanho="sm" />
+                <span className="truncate">
+                  {it.quantidade}x {it.produto_nome || 'Produto'}
+                  {it.variante ? <span className="text-ink-secondary"> ({it.variante})</span> : null}
+                </span>
+              </span>
+              <span className="font-semibold tabular-nums text-ink-secondary shrink-0">
+                {formatarReais(it.preco_unitario_centavos * it.quantidade)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const botaoHistorico = (rotulo: string, aberto: boolean, onAlternar: () => void) => (
+    <button
+      type="button"
+      onClick={onAlternar}
+      aria-expanded={aberto}
+      className="w-full min-h-touch-target px-3 rounded-md border border-border-hairline bg-surface-sunken text-body-md font-semibold text-ink-secondary hover:text-ink-primary text-left"
+    >
+      {aberto ? '▾' : '▸'} {rotulo}
+    </button>
+  );
+
   return (
     <div className="flex flex-col gap-5" aria-label="Ficha da Cliente">
       <div className="flex flex-col gap-3">
@@ -523,8 +602,8 @@ export function ClienteFichaPage() {
           <Card className="overflow-hidden">
             <Tabs defaultValue="contas">
               <TabsList>
-                <TabsTrigger value="contas">Contas e Entregas ({ficha.contas.length})</TabsTrigger>
-                <TabsTrigger value="encomendas">Encomendas ({ficha.encomendas.length})</TabsTrigger>
+                <TabsTrigger value="contas">Contas e Entregas ({contasSeparadas.ativas.length})</TabsTrigger>
+                <TabsTrigger value="encomendas">Encomendas ({encomendasSeparadas.ativas.length})</TabsTrigger>
                 <TabsTrigger value="pagamentos">Pagamentos ({resumo.pagamentos.length})</TabsTrigger>
               </TabsList>
 
@@ -538,37 +617,23 @@ export function ClienteFichaPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-4">
-                    {ficha.contas.map((conta) => (
-                      <ContaCard
-                        key={conta.id}
-                        conta={conta}
-                        visaoSemAguardados={Boolean(visaoSemAguardados[conta.id])}
-                        entregandoItemId={entregandoItemId}
-                        entregandoContaId={entregandoContaId}
-                        resolvendoExcedenteId={resolvendoExcedenteId}
-                        onAlternarVisao={() =>
-                          setVisaoSemAguardados((prev) => ({ ...prev, [conta.id]: !prev[conta.id] }))
-                        }
-                        onAbrirPagamento={(c, sugerido) => {
-                          setContaParaPagar(c);
-                          setValorPagamento((sugerido / 100).toFixed(2));
-                          setFormaPagamento('PIX');
-                          setTaxaCartao('');
-                        }}
-                        onEntregarItem={handleEntregarItem}
-                        onEntregarTudo={handleEntregarTudo}
-                        onSolicitarCancelamento={(alvo) => {
-                          setItemParaCancelar(alvo);
-                          setMotivoCancelamento('');
-                        }}
-                        onSolicitarEstorno={(alvo) => {
-                          setPagamentoParaEstornar(alvo);
-                          setMotivoEstorno('');
-                        }}
-                        onResolverExcedente={handleResolverExcedente}
-                        onAbrirRecibo={setReciboAlvo}
-                      />
-                    ))}
+                    {contasSeparadas.ativas.length === 0 ? (
+                      <p className="text-body-md text-ink-secondary">
+                        Nenhuma conta em aberto ou em andamento. As compras concluídas estão no histórico abaixo.
+                      </p>
+                    ) : (
+                      contasSeparadas.ativas.map(renderConta)
+                    )}
+                    {contasSeparadas.historico.length > 0 && (
+                      <>
+                        {botaoHistorico(
+                          `Histórico concluído (${contasSeparadas.historico.length}) — entregue e pago`,
+                          historicoContasAberto,
+                          () => setHistoricoContasAberto((v) => !v)
+                        )}
+                        {historicoContasAberto && contasSeparadas.historico.map(renderConta)}
+                      </>
+                    )}
                   </div>
                 )}
               </TabsContent>
@@ -583,36 +648,23 @@ export function ClienteFichaPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3">
-                    {ficha.encomendas.map((enc) => (
-                      <div
-                        key={enc.id}
-                        className="rounded-lg border border-border-hairline bg-surface-base p-4 flex flex-col gap-2.5"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="text-body-md font-bold text-ink-primary">{enc.descricao || 'Encomenda'}</p>
-                            <p className="text-meta text-ink-muted">Pedida em {formatarData(enc.criado_em)}</p>
-                          </div>
-                          <EncomendaStatusBadge status={enc.status} />
-                        </div>
-
-                        {enc.itens && enc.itens.length > 0 && (
-                          <div className="pt-2 border-t border-border-hairline divide-y divide-border-hairline/60">
-                            {enc.itens.map((it) => (
-                              <div key={it.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
-                                <span className="text-ink-primary">
-                                  {it.quantidade}x {it.produto_nome || 'Produto'}
-                                  {it.variante ? <span className="text-ink-secondary"> ({it.variante})</span> : null}
-                                </span>
-                                <span className="font-semibold tabular-nums text-ink-secondary">
-                                  {formatarReais(it.preco_unitario_centavos * it.quantidade)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
+                    {encomendasSeparadas.ativas.length === 0 ? (
+                      <p className="text-body-md text-ink-secondary">
+                        Nenhuma encomenda em andamento. As entregues e canceladas estão no histórico abaixo.
+                      </p>
+                    ) : (
+                      encomendasSeparadas.ativas.map(renderEncomenda)
+                    )}
+                    {encomendasSeparadas.historico.length > 0 && (
+                      <>
+                        {botaoHistorico(
+                          `Histórico (${encomendasSeparadas.historico.length}) — entregues e canceladas`,
+                          historicoEncomendasAberto,
+                          () => setHistoricoEncomendasAberto((v) => !v)
                         )}
-                      </div>
-                    ))}
+                        {historicoEncomendasAberto && encomendasSeparadas.historico.map(renderEncomenda)}
+                      </>
+                    )}
                   </div>
                 )}
               </TabsContent>

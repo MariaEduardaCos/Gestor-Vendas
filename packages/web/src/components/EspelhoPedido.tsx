@@ -110,7 +110,7 @@ export function EspelhoPedido({
       <div className="divide-y divide-border-hairline bg-surface-raised rounded-md border border-border-hairline overflow-hidden">
         {linhas.map((l) => (
           <div key={l.produtoId} className="p-2.5 flex items-center gap-3">
-            <FotoProduto url={l.imagemUrl} />
+            <FotoProduto url={l.imagemUrl} nome={l.produtoNome} />
             <div className="flex-1 min-w-0">
               <p className="text-body-md font-bold text-ink-primary">{nomeCompleto(l)}</p>
               <p className="text-meta text-ink-secondary">

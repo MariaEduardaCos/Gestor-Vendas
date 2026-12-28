@@ -9,6 +9,7 @@ import { ProdutoModal } from '../components/ProdutoModal';
 import { AdicionarEstoqueModal, type ProdutoParaEstoque } from '../components/AdicionarEstoqueModal';
 import { EstoqueInicialModal } from '../components/EstoqueInicialModal';
 import type { EstoqueLinha } from '../types/gestao';
+import { filtrarEstoque, temMovimentoAtual } from './estoque/filtros';
 
 type Aba = 'quantidades' | 'catalogo';
 
@@ -35,6 +36,7 @@ export function EstoquePage() {
   const { token, versaoDados, notificarAlteracao } = useSessao();
   const [aba, setAba] = useState<Aba>('quantidades');
   const [busca, setBusca] = useState('');
+  const [mostrarZerados, setMostrarZerados] = useState(false);
   const { dados, carregando, erro , recarregar } = useApiGet<EstoqueLinha[]>('/estoque');
 
   const [escolhendoProduto, setEscolhendoProduto] = useState(false);
@@ -44,15 +46,8 @@ export function EstoquePage() {
   const [paraCorrigir, setParaCorrigir] = useState<EstoqueLinha | null>(null);
 
   const termo = busca.trim().toLowerCase();
-  const lista = (dados ?? []).filter(
-    (e) =>
-      !termo ||
-      e.produto_nome.toLowerCase().includes(termo) ||
-      (e.produto_variante ?? '').toLowerCase().includes(termo) ||
-      (e.marca_nome ?? '').toLowerCase().includes(termo) ||
-      (e.produto_codigo_barras ?? '').includes(termo) ||
-      (e.produto_codigo_revista ?? '').includes(termo)
-  );
+  // Issue #22: zerado é histórico; fora da lista padrão, acessível pelo filtro.
+  const { lista, totalZerados } = filtrarEstoque(dados ?? [], busca, mostrarZerados);
   const presentesDe = (produtoId: string) => dados?.find((e) => e.produto_id === produtoId)?.presentes ?? 0;
 
   return (
@@ -77,13 +72,26 @@ export function EstoquePage() {
         <ProdutosView sessionToken={token ?? undefined} refreshTrigger={versaoDados} />
       ) : (
         <>
-          <input
-            type="search"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por nome, marca ou código"
-            className="w-full md:max-w-md min-h-touch-target px-3 mb-4 rounded-md border border-border-strong bg-surface-raised text-body-md"
-          />
+          <div className="flex flex-wrap items-center gap-3 mb-4">
+            <input
+              type="search"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar por nome, marca ou código"
+              className="w-full md:max-w-md min-h-touch-target px-3 rounded-md border border-border-strong bg-surface-raised text-body-md"
+            />
+            {totalZerados > 0 && (
+              <label className="inline-flex items-center gap-2 text-body-md text-ink-secondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={mostrarZerados}
+                  onChange={(e) => setMostrarZerados(e.target.checked)}
+                  className="w-4 h-4 accent-brand-primary"
+                />
+                Mostrar zerados ({totalZerados})
+              </label>
+            )}
+          </div>
           <Cartao className="overflow-hidden">
             <EstadoCarregamento aoTentarNovamente={recarregar}
               carregando={carregando}
@@ -91,15 +99,17 @@ export function EstoquePage() {
               vazio={lista.length === 0}
               mensagemVazio={
                 termo
-                  ? 'Nenhum produto com esse nome no seu estoque.'
-                  : 'Seu estoque está vazio. Toque em "+ Adicionar ao estoque" e escolha o produto no catálogo da sua marca.'
+                  ? 'Nenhum produto com esse nome no seu estoque atual. Se ele já acabou, marque "Mostrar zerados" para ver o histórico.'
+                  : totalZerados > 0 && !mostrarZerados
+                    ? `Nenhum produto em casa ou a chegar. Há ${totalZerados} produto(s) zerado(s) no histórico: marque "Mostrar zerados" para vê-los.`
+                    : 'Seu estoque está vazio. Toque em "+ Adicionar ao estoque" e escolha o produto no catálogo da sua marca.'
               }
             >
               <ul className="divide-y divide-border-hairline">
                 {lista.map((e) => (
                   <li key={e.id} className="p-3 md:p-4 flex flex-col xl:flex-row xl:items-center gap-3">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <FotoProduto url={e.produto_imagem_url} />
+                      <FotoProduto url={e.produto_imagem_url} nome={e.produto_nome} />
                       <div className="min-w-0">
                         <p className="font-semibold text-ink-primary truncate">
                           {e.produto_nome}
@@ -107,6 +117,11 @@ export function EstoquePage() {
                         </p>
                         <p className="text-meta text-ink-muted truncate">
                           {[e.marca_nome, e.produto_codigo_revista && `cód. ${e.produto_codigo_revista}`].filter(Boolean).join(' · ') || '—'}
+                          {!temMovimentoAtual(e) && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-surface-sunken border border-border-hairline font-semibold">
+                              sem estoque
+                            </span>
+                          )}
                         </p>
                       </div>
                     </div>

@@ -2,6 +2,7 @@ export interface ItemContaDTO {
   id: string;
   produto_id: string;
   produto_nome?: string;
+  produto_imagem_url?: string | null;
   quantidade: number;
   preco_unitario_centavos: number;
   custo_unitario_centavos?: number | null;
@@ -58,6 +59,7 @@ export interface EncomendaDTO {
     id: string;
     produto_id: string;
     produto_nome?: string;
+    produto_imagem_url?: string | null;
     variante?: string | null;
     quantidade: number;
     preco_unitario_centavos: number;
