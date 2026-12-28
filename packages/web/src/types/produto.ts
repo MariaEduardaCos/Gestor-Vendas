@@ -3,6 +3,7 @@ export interface MarcaDTO {
   operacao_id: string;
   nome: string;
   percentual_padrao: number | null;
+  pedido_minimo_centavos?: number | null;
   criado_em: string;
   atualizado_em: string;
 }

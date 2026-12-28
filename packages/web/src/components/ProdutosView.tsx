@@ -7,6 +7,7 @@ import { EstoqueInicialModal } from './EstoqueInicialModal';
 import { NovoProdutoModal } from './NovoProdutoModal';
 import { AdicionarEstoqueModal } from './AdicionarEstoqueModal';
 import { ConfirmDialog } from './ui/confirm-dialog';
+import { FotoProduto } from './FotoProduto';
 
 interface ProdutosViewProps {
   sessionToken?: string;
@@ -224,15 +225,7 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
               >
                 {/* Topo do Card: Marca e Nome */}
                 <div className="flex items-start justify-between gap-2">
-                  {p.imagem_url && (
-                    <img
-                      src={p.imagem_url}
-                      alt=""
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-md object-contain bg-white border border-border-hairline shrink-0"
-                    />
-                  )}
+                  <FotoProduto url={p.imagem_url} nome={p.nome} />
                   <div className="flex-1 min-w-0">
                     {p.marca_nome && (
                       <span className="text-meta font-bold uppercase tracking-wider text-brand-primary block">
@@ -249,14 +242,15 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                     </h3>
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
                         setProdutoParaEditar(p);
                         setProdutoModalAberto(true);
                       }}
-                      className="p-2 text-ink-secondary hover:text-brand-primary text-meta font-semibold rounded-md hover:bg-surface-sunken"
+                      aria-label={`Editar ${p.nome}`}
+                      className="min-h-[44px] md:min-h-[36px] px-2.5 text-ink-secondary hover:text-brand-primary text-meta font-semibold rounded-md hover:bg-surface-sunken inline-flex items-center justify-center"
                       title="Editar Produto"
                     >
                       ✏️ Editar
@@ -264,7 +258,8 @@ export function ProdutosView({ sessionToken, refreshTrigger }: ProdutosViewProps
                     <button
                       type="button"
                       onClick={() => handleExcluirProduto(p)}
-                      className="p-2 text-status-alert hover:text-red-700 text-meta font-semibold rounded-md hover:bg-status-alert-bg"
+                      aria-label={`Excluir ${p.nome}`}
+                      className="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] text-status-alert hover:text-red-700 text-meta font-semibold rounded-md hover:bg-status-alert-bg inline-flex items-center justify-center"
                       title="Excluir Produto"
                     >
                       🗑️

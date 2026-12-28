@@ -223,6 +223,9 @@ describe('Story 3.1 & 3.2: Conferência de Caixa da Fábrica, Idempotência e Re
       expect(itemBatom.quantidade_pedida).toBe(2);
       expect(itemBatom.quantidade_pendente).toBe(2);
       expect(itemBatom.destinacao).toBe('PRONTA_ENTREGA');
+      // issue #15: conferência expõe a foto (ou null) para reconhecer a embalagem
+      expect(itemHidratante).toHaveProperty('produto_imagem_url');
+      expect(itemBatom).toHaveProperty('produto_imagem_url');
     });
 
     it('deve isolar por tenant (Operação B não pode consultar compra da Operação A)', async () => {

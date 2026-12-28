@@ -135,7 +135,7 @@ export function AppShell() {
                 <Search className="h-4 w-4 shrink-0 text-ink-muted" />
                 <span className="truncate">Buscar cliente ou ação...</span>
               </span>
-              <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface-raised border border-border-hairline text-ink-muted">
+              <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface-raised border border-border-hairline text-ink-muted whitespace-nowrap shrink-0">
                 Ctrl K
               </kbd>
             </button>
@@ -161,7 +161,7 @@ export function AppShell() {
           </div>
         )}
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-8 py-5 lg:py-8 pb-28 lg:pb-8 min-w-0">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-8 py-5 lg:py-8 pb-36 lg:pb-8 min-w-0">
           <Outlet />
         </main>
       </div>

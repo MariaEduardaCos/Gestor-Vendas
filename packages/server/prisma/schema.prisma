@@ -184,6 +184,8 @@ model Marca {
   operacao_id       String
   nome              String
   percentual_padrao Float?
+  /// Valor mínimo (em centavos) exigido pela marca para fechar pedido (opcional)
+  pedido_minimo_centavos Int?
   /// Último catálogo (ciclo/campanha da revista) carregado para esta marca
   catalogo_ciclo         String?
   catalogo_atualizado_em DateTime?

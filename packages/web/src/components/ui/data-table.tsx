@@ -57,7 +57,7 @@ export function DataTable<TData>({
                     <th
                       key={header.id}
                       className={cn(
-                        'px-4 py-3 font-semibold select-none',
+                        'px-4 py-1.5 font-semibold select-none',
                         alignRight ? 'text-right' : 'text-left'
                       )}
                     >
@@ -66,7 +66,7 @@ export function DataTable<TData>({
                           type="button"
                           onClick={header.column.getToggleSortingHandler()}
                           className={cn(
-                            'inline-flex items-center gap-1.5 hover:text-ink-primary transition-colors',
+                            'inline-flex items-center gap-1.5 min-h-[36px] py-1.5 hover:text-ink-primary transition-colors',
                             alignRight && 'flex-row-reverse'
                           )}
                         >

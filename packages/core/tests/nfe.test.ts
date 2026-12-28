@@ -153,4 +153,105 @@ describe('Parser de NF-e (Issue #21)', () => {
   it('rejeita PDF escaneado sem texto selecionável', () => {
     expect(() => parsearTextoDanfePdf('   ')).toThrow();
   });
+
+  it('interpreta DANFE da loja com CST separado (0 60), valor unitário com 10 casas decimais e continuação de descrição (Issue #23)', () => {
+    const textoDanfeLoja = [
+      'DANFE - DOCUMENTO AUXILIAR DA NOTA FISCAL ELETRONICA',
+      'BOTICARIO PRODUTOS DE BELEZA LTDA - CNPJ 11.222.333/0001-81',
+      'N° 000123456 SERIE 2 DATA DA EMISSAO 27/12/2026',
+      'CHAVE DE ACESSO: 4126 1211 2223 3300 0181 5500 2000 1234 5619 8765 4321',
+      'VALOR TOTAL DOS PRODUTOS 504,47 VALOR DO FRETE 0,00 VALOR DO DESCONTO 0,00 VALOR TOTAL DA NOTA 504,47',
+      'DADOS DOS PRODUTOS / SERVICOS',
+      'CODIGO DESCRICAO DO PRODUTO NCM/SH CST CFOP UN QUANT VALOR UNIT VALOR TOTAL',
+      '55958 SIAGE COND CICA THERAPY 33059000 0 60 5405 UN 1,000 59,9900000000 59,99 0,00 0,00',
+      '400ml',
+      '55959 SIAGE SHAMPOO CICA THERAPY 33051000 0 60 5405 UN 2,000 49,9900000000 99,98 0,00 0,00',
+      '350ml',
+      '71234 EUDORA KISS ME DESODORANTE COLONIA 33030020 0 60 5405 UN 1,000 84,9000000000 84,90 0,00 0,00',
+      '50ml',
+      '82410 NATIVA SPA LOCAO HIDRATANTE AMEIXA 33049910 0 60 5405 UN 1,000 69,9000000000 69,90 0,00 0,00',
+      '400ml',
+      '83102 MATCH MASCARA CAPILAR FONTE DE NUTRICAO 33059000 0 60 5405 UN 1,000 54,9000000000 54,90 0,00 0,00',
+      '250g',
+      '84511 CUIDE-SE BEM SABONETE LIQUIDO MORANGO 34013000 060 5405 UN 2,000 27,4500000000 54,90 0,00 0,00',
+      '150ml',
+      '85009 MALBEC DESODORANTE ANTITRANSPIRANTE 33072010 0 60 5405 UN 1,000 39,9000000000 39,90 0,00 0,00',
+      '86220 INTENSE BATOM CREMOSO ROSA 33041000 0 60 5405 UN 2,000 19,9950000000 40,00 0,00 0,00',
+      '3,6g',
+      'DADOS ADICIONAIS',
+      'INFORMACOES COMPLEMENTARES',
+      'Documento ficticio anonimizado para teste de regressao'
+    ].join('\n');
+
+    const nota = parsearTextoDanfePdf(textoDanfeLoja);
+
+    expect(nota.itens).toHaveLength(8);
+    expect(nota.total_produtos_centavos).toBe(50447);
+    expect(nota.valor_total_nota_centavos).toBe(50447);
+
+    // Soma dos itens confere exatamente com o total da nota
+    const somaItens = nota.itens.reduce((acc, it) => acc + it.valor_total_centavos, 0);
+    expect(somaItens).toBe(nota.total_produtos_centavos);
+
+    // Item 1: código 5 dígitos, continuação "400ml", 10 casas decimais
+    expect(nota.itens[0]).toMatchObject({
+      codigo_produto: '55958',
+      descricao: 'SIAGE COND CICA THERAPY 400ml',
+      quantidade: 1,
+      valor_unitario_centavos: 5999,
+      valor_total_centavos: 5999,
+      custo_real_unitario_centavos: 5999
+    });
+
+    // Item 2: quantidade 2,000, continuação "350ml"
+    expect(nota.itens[1]).toMatchObject({
+      codigo_produto: '55959',
+      descricao: 'SIAGE SHAMPOO CICA THERAPY 350ml',
+      quantidade: 2,
+      valor_unitario_centavos: 4999,
+      valor_total_centavos: 9998,
+      custo_real_unitario_centavos: 4999
+    });
+
+    // Item 6: CST junto (060) continua aceito junto com CST separado (0 60)
+    expect(nota.itens[5]).toMatchObject({
+      codigo_produto: '84511',
+      descricao: 'CUIDE-SE BEM SABONETE LIQUIDO MORANGO 150ml',
+      quantidade: 2,
+      valor_unitario_centavos: 2745,
+      valor_total_centavos: 5490
+    });
+
+    // Item 8: arredondamento exato de 19,9950000000 -> 2000 centavos e DADOS ADICIONAIS não vaza para descrição
+    expect(nota.itens[7]).toMatchObject({
+      codigo_produto: '86220',
+      descricao: 'INTENSE BATOM CREMOSO ROSA 3,6g',
+      quantidade: 2,
+      valor_unitario_centavos: 2000,
+      valor_total_centavos: 4000,
+      custo_real_unitario_centavos: 2000
+    });
+
+    // Código de 5 dígitos preserva casamento com o catálogo
+    const casamento = sugerirCasamentoItemNfe(nota.itens[0], [
+      { id: 'prod-1', nome: 'Siàge Condicionador Cica Therapy', variante: '400ml', codigo_revista: '55958' }
+    ]);
+    expect(casamento).toEqual({ produto_id: 'prod-1', confianca: 'ALTA', motivo: 'CODIGO_PRODUTO' });
+  });
+
+  it('arredonda valores decimais longos sem erro de ponto flutuante (ex.: 1,0050000000 -> 101 centavos)', () => {
+    const texto = [
+      'DANFE - DOCUMENTO AUXILIAR DA NOTA FISCAL ELETRONICA',
+      'EUDORA COSMETICOS LTDA - CNPJ 11.222.333/0001-81',
+      'CHAVE DE ACESSO: 4126 1211 2223 3300 0181 5500 2000 1234 5619 8765 4321',
+      'DADOS DOS PRODUTOS / SERVICOS',
+      '12345 AMOSTRA TESTE 33059000 0 60 5405 UN 1,000 1,0050000000 1,01'
+    ].join('\n');
+
+    const nota = parsearTextoDanfePdf(texto);
+    expect(nota.itens).toHaveLength(1);
+    expect(nota.itens[0].valor_unitario_centavos).toBe(101);
+    expect(nota.itens[0].valor_total_centavos).toBe(101);
+  });
 });
+

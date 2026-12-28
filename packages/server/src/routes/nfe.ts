@@ -52,6 +52,8 @@ const MAX_XML_BYTES = 2 * 1024 * 1024; // 2 MB
  *   vincula encomendas pendentes, pré-preenche a conferência e cria boletos sugeridos.
  */
 export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.addHook('preHandler', fastify.requireSession);
+
   fastify.post<{ Body: PreviaNfeBody }>('/api/nfe/previa', async (request, reply) => {
     const session = request.session!;
     const db = request.tenantPrisma!;
@@ -236,11 +238,15 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
         .send(createProblemDetails(404, 'MARCA_NAO_ENCONTRADA', 'Marca não encontrada', 'A marca escolhida não pertence a esta operação.'));
     }
 
-    const resultado = await fastify.prisma.$transaction(async (tx) => {
-      let produtosCriados = 0;
-      let codigosAprendidos = 0;
-      let itensVinculadosClientes = 0;
-      const encomendasAfetadas = new Set<string>();
+    let resultado;
+    try {
+      resultado = await fastify.prisma.$transaction(async (tx) => {
+        let produtosCriados = 0;
+        let codigosAprendidos = 0;
+        let itensVinculadosClientes = 0;
+        const encomendasAfetadas = new Set<string>();
+        // EC-02: evita duplicar produto quando a mesma NF-e traz o mesmo item em 2 linhas <det>
+        const criadosNoLote = new Map<string, string>();
 
       const compraId = gerarUuidV7();
       const dataPedido =
@@ -301,26 +307,36 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
         }
 
         if (!produtoId) {
-          produtoId = gerarUuidV7();
-          const precoVenda =
-            item.preco_venda_centavos && item.preco_venda_centavos > 0
-              ? Math.round(item.preco_venda_centavos)
-              : Math.max(custoUnit, Math.round(custoUnit / fatorMarca));
+          const chaveLote = eanLimpo
+            ? `ean:${eanLimpo}`
+            : `desc:${(codProdLimpo ?? '').toUpperCase()}|${item.descricao.trim().toUpperCase()}`;
+          const jaCriadoNoLote = criadosNoLote.get(chaveLote);
 
-          await tx.produto.create({
-            data: {
-              id: produtoId,
-              operacao_id: session.operacaoId,
-              marca_id: marca.id,
-              nome: item.descricao.trim().slice(0, 180) || 'Produto da NF-e',
-              codigo_barras: eanLimpo,
-              codigo_revista: ehCodigoRevista ? codProdLimpo : null,
-              preco_venda_centavos: precoVenda,
-              custo_centavos: custoUnit,
-              proveniencia_custo: 'INFORMADO'
-            }
-          });
-          produtosCriados += 1;
+          if (jaCriadoNoLote) {
+            produtoId = jaCriadoNoLote;
+          } else {
+            produtoId = gerarUuidV7();
+            const precoVenda =
+              item.preco_venda_centavos && item.preco_venda_centavos > 0
+                ? Math.round(item.preco_venda_centavos)
+                : Math.max(custoUnit, Math.round(custoUnit / fatorMarca));
+
+            await tx.produto.create({
+              data: {
+                id: produtoId,
+                operacao_id: session.operacaoId,
+                marca_id: marca.id,
+                nome: item.descricao.trim().slice(0, 180) || 'Produto da NF-e',
+                codigo_barras: eanLimpo,
+                codigo_revista: ehCodigoRevista ? codProdLimpo : null,
+                preco_venda_centavos: precoVenda,
+                custo_centavos: custoUnit,
+                proveniencia_custo: 'INFORMADO'
+              }
+            });
+            criadosNoLote.set(chaveLote, produtoId);
+            produtosCriados += 1;
+          }
         }
 
         // Aprende códigos (EAN e SKU/Revista) em ProdutoCodigo (issues #17/#18)
@@ -421,14 +437,16 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
             }
           });
 
-          // Atualiza o custo real no ItemConta para que o Ganho Realizado use custo real!
-          await tx.itemConta.update({
-            where: { id: ic.id },
-            data: {
-              custo_unitario_centavos: custoUnit,
-              origem_custo: 'INFORMADO'
-            }
-          });
+          // EC-04: só sobrescreve o custo do ItemConta inteiro quando atende 100% da quantidade pedida
+          if (alocado === ic.quantidade) {
+            await tx.itemConta.update({
+              where: { id: ic.id },
+              data: {
+                custo_unitario_centavos: custoUnit,
+                origem_custo: 'INFORMADO'
+              }
+            });
+          }
 
           if (ic.encomenda_id) encomendasAfetadas.add(ic.encomenda_id);
         }
@@ -507,7 +525,28 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
       });
 
       return resposta;
-    });
+      });
+    } catch (err) {
+      // EC-01: se duas requisições simultâneas baterem na chave única de idempotência (P2002),
+      // devolve a importação já concluída com HTTP 200 sem duplicar dados.
+      if ((err as { code?: string })?.code === 'P2002') {
+        const existente = await db.registroIdempotencia.findUnique({
+          where: {
+            operacao_id_chave: {
+              operacao_id: session.operacaoId,
+              chave: chaveIdemp
+            }
+          }
+        });
+        if (existente) {
+          return reply.status(200).send({
+            ...JSON.parse(existente.resposta_json),
+            ja_importada: true
+          });
+        }
+      }
+      throw err;
+    }
 
     return reply.status(201).send(resultado);
   });

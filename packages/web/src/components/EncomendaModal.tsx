@@ -275,7 +275,7 @@ export function EncomendaModal({
                     key={produto.id}
                     className="p-3 bg-surface-sunken border border-border-hairline rounded-lg flex items-center justify-between gap-2"
                   >
-                    <FotoProduto url={produto.imagem_url} />
+                    <FotoProduto url={produto.imagem_url} nome={produto.nome} />
                     <div className="flex-1 min-w-0">
                       <p className="text-body-md font-bold text-ink-primary truncate">
                         {produto.nome}
@@ -409,7 +409,8 @@ export function EncomendaModal({
                       onClick={() => handleAdicionarProduto(prod)}
                       className="w-full text-left p-2.5 rounded-lg border border-border-hairline hover:border-brand-primary hover:bg-surface-accent flex items-center justify-between gap-2 transition-colors min-h-touch-target"
                     >
-                      <div className="min-w-0">
+                      <FotoProduto url={prod.imagem_url} nome={prod.nome} tamanho="sm" />
+                      <div className="min-w-0 flex-1">
                         <p className="text-body-md font-semibold text-ink-primary truncate">
                           {prod.nome}
                         </p>

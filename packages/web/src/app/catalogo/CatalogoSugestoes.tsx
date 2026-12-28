@@ -170,7 +170,7 @@ export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72
                       onClick={() => onEscolher(p)}
                       className="w-full text-left min-h-touch-target py-2 px-1 flex items-center gap-3 hover:bg-surface-raised rounded-md"
                     >
-                      <FotoProduto url={p.imagem_url} />
+                      <FotoProduto url={p.imagem_url} nome={p.nome} />
                       <span className="flex-1 min-w-0">
                         <span className="block text-body-md font-semibold text-ink-primary line-clamp-2">
                           {p.nome}
@@ -196,7 +196,7 @@ export function CatalogoSugestoes({ onEscolher, marcaId, classeLista = 'max-h-72
                   disabled={usando !== null}
                   className="w-full text-left min-h-touch-target py-2 px-1 flex items-center gap-3 hover:bg-surface-sunken rounded-md disabled:opacity-60"
                 >
-                  <FotoProduto url={s.imagem_url} />
+                  <FotoProduto url={s.imagem_url} nome={s.nome} />
                   <span className="flex-1 min-w-0">
                     <span className="block text-body-md font-semibold text-ink-primary line-clamp-2">
                       {s.nome}

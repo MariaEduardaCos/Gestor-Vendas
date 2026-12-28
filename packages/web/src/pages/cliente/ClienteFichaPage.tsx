@@ -1,11 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Edit3, Plus, Receipt, RotateCcw, ShoppingBag, Trash2 } from 'lucide-react';
-import { useSessao } from '../../app/SessaoContext';
-import { useAcoes } from '../../app/AcoesContext';
 import { formatarData, formatarReais } from '../../lib/api';
-import type { ClienteFichaDTO, ContaDTO } from '../../types/cliente';
-import type { AlvoRecibo } from '../../types/recibo';
+import type { ContaDTO } from '../../types/cliente';
 import { ReciboModal } from '../../components/ReciboModal';
 import { BotaoMensagem } from '../../app/mensagens/BotaoMensagem';
 import { valoresItens } from '../../app/mensagens/modelos';
@@ -22,365 +18,78 @@ import {
   DialogTitle
 } from '../../components/ui/dialog';
 import { ContaCard } from './ContaCard';
+import { contaConcluida, encomendaConcluida, separarAtivasEHistorico } from './classificacao';
+import { FotoProduto } from '../../components/FotoProduto';
 import { CancelarItemDialog, EstornoDialog, PagamentoDialog } from './ClienteDialogs';
+import { useClienteFicha } from './useClienteFicha';
 
 export function ClienteFichaPage() {
   const { id: clienteId } = useParams<{ id: string }>();
-  const navigate = useNavigate();
-  const { token, versaoDados, notificarAlteracao } = useSessao();
-  const acoes = useAcoes();
-
-  const [ficha, setFicha] = useState<ClienteFichaDTO | null>(null);
-  const [carregando, setCarregando] = useState(true);
-  const [erro, setErro] = useState<string | null>(null);
-  const [sucesso, setSucesso] = useState<string | null>(null);
-
-  const [modoEdicao, setModoEdicao] = useState(false);
-  const [editNome, setEditNome] = useState('');
-  const [editTelefone, setEditTelefone] = useState('');
-  const [editEndereco, setEditEndereco] = useState('');
-  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
-
-  const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
-  const [excluindo, setExcluindo] = useState(false);
-
-  const [visaoSemAguardados, setVisaoSemAguardados] = useState<Record<string, boolean>>({});
-  const [entregandoItemId, setEntregandoItemId] = useState<string | null>(null);
-  const [entregandoContaId, setEntregandoContaId] = useState<string | null>(null);
-  const [resolvendoExcedenteId, setResolvendoExcedenteId] = useState<string | null>(null);
-
-  const [contaParaPagar, setContaParaPagar] = useState<ContaDTO | null>(null);
-  const [valorPagamento, setValorPagamento] = useState('');
-  const [formaPagamento, setFormaPagamento] = useState<'PIX' | 'DINHEIRO' | 'CARTAO' | 'CREDITO_CARTEIRA'>('PIX');
-  const [taxaCartao, setTaxaCartao] = useState('');
-  const [salvandoPagamento, setSalvandoPagamento] = useState(false);
-
-  const [itemParaCancelar, setItemParaCancelar] = useState<{ contaId: string; itemId: string; nome: string } | null>(null);
-  const [motivoCancelamento, setMotivoCancelamento] = useState('');
-  const [cancelandoItem, setCancelandoItem] = useState(false);
-
-  const [pagamentoParaEstornar, setPagamentoParaEstornar] = useState<{ id: string; valor: number } | null>(null);
-  const [motivoEstorno, setMotivoEstorno] = useState('');
-  const [estornandoPagamento, setEstornandoPagamento] = useState(false);
-
-  const [ultimoPagamento, setUltimoPagamento] = useState<{
-    valorCentavos: number;
-    saldoCentavos: number;
-    itens: Array<{ quantidade: number; produto_nome?: string }>;
-    contaId?: string;
-    pagamentoId?: string;
-  } | null>(null);
-  const [reciboAlvo, setReciboAlvo] = useState<AlvoRecibo | null>(null);
-
-  const authHeaders = useCallback(
-    (comJson = false): Record<string, string> => {
-      const h: Record<string, string> = {};
-      if (comJson) h['Content-Type'] = 'application/json';
-      if (token) h['Authorization'] = `Bearer ${token}`;
-      return h;
-    },
-    [token]
-  );
-
-  const carregarFicha = useCallback(async () => {
-    if (!clienteId) return;
-    setCarregando(true);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/clientes/${clienteId}`, { headers: authHeaders() });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Não foi possível carregar a ficha da cliente.');
-      }
-      const data: ClienteFichaDTO = await res.json();
-      setFicha(data);
-      setEditNome(data.nome);
-      setEditTelefone(data.telefone || '');
-      setEditEndereco(data.endereco || '');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao carregar dados.');
-    } finally {
-      setCarregando(false);
-    }
-  }, [clienteId, authHeaders]);
-
-  useEffect(() => {
-    void carregarFicha();
-  }, [carregarFicha, versaoDados]);
-
-  const mostrarSucesso = (msg: string) => {
-    setSucesso(msg);
-    window.setTimeout(() => setSucesso((atual) => (atual === msg ? null : atual)), 5000);
-  };
-
-  const resumo = useMemo(() => {
-    if (!ficha) {
-      return {
-        totalAberto: 0,
-        totalCobravelHoje: 0,
-        totalPago: 0,
-        itensProntos: 0,
-        pagamentos: [] as Array<{ contaId: string; pag: NonNullable<ContaDTO['pagamentos']>[number] }>
-      };
-    }
-    let totalAberto = 0;
-    let totalCobravelHoje = 0;
-    let totalPago = 0;
-    let itensProntos = 0;
-    const pagamentos: Array<{ contaId: string; pag: NonNullable<ContaDTO['pagamentos']>[number] }> = [];
-
-    for (const c of ficha.contas) {
-      totalAberto += Math.max(0, c.valor_total - c.total_pago);
-      totalCobravelHoje += c.saldo_cobravel_hoje ?? 0;
-      totalPago += c.total_pago;
-      for (const it of c.itens ?? []) {
-        if (it.status_entrega === 'RESERVADO_PRESENTE') itensProntos += it.quantidade;
-      }
-      for (const pag of c.pagamentos ?? []) {
-        pagamentos.push({ contaId: c.id, pag });
-      }
-    }
-    pagamentos.sort((a, b) => b.pag.data_pagamento.localeCompare(a.pag.data_pagamento));
-    return { totalAberto, totalCobravelHoje, totalPago, itensProntos, pagamentos };
-  }, [ficha]);
-
-  const handleSalvarEdicao = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!clienteId) return;
-    const nomeLimpo = editNome.trim();
-    if (!nomeLimpo) {
-      setErro('O nome da cliente não pode estar vazio.');
-      return;
-    }
-    setSalvandoEdicao(true);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/clientes/${clienteId}`, {
-        method: 'PUT',
-        headers: authHeaders(true),
-        body: JSON.stringify({
-          nome: nomeLimpo,
-          telefone: editTelefone.trim() || null,
-          endereco: editEndereco.trim() || null
-        })
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao atualizar dados da cliente.');
-      }
-      await carregarFicha();
-      setModoEdicao(false);
-      notificarAlteracao();
-      mostrarSucesso('Dados da cliente atualizados.');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao salvar alterações.');
-    } finally {
-      setSalvandoEdicao(false);
-    }
-  };
-
-  const handleExcluirCliente = async () => {
-    if (!clienteId) return;
-    setExcluindo(true);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/clientes/${clienteId}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(
-          errorData?.detail || 'Não foi possível excluir a cliente. Verifique se existem vendas ou encomendas vinculadas.'
-        );
-      }
-      notificarAlteracao();
-      acoes.avisar('Cliente excluída do cadastro.');
-      navigate('/clientes');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao excluir cliente.');
-      setConfirmandoExclusao(false);
-    } finally {
-      setExcluindo(false);
-    }
-  };
-
-  const handleEntregarItem = async (contaId: string, itemId: string) => {
-    setEntregandoItemId(itemId);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/contas/${contaId}/itens/${itemId}/entregar`, {
-        method: 'POST',
-        headers: authHeaders()
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Não foi possível confirmar a entrega do item.');
-      }
-      await carregarFicha();
-      notificarAlteracao();
-      mostrarSucesso('Entrega física do item confirmada e estoque baixado!');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao confirmar entrega.');
-    } finally {
-      setEntregandoItemId(null);
-    }
-  };
-
-  const handleEntregarTudo = async (contaId: string) => {
-    setEntregandoContaId(contaId);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/contas/${contaId}/entregar-tudo`, {
-        method: 'POST',
-        headers: authHeaders()
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Não foi possível confirmar a entrega de todos os itens.');
-      }
-      const data = await res.json().catch(() => null);
-      await carregarFicha();
-      notificarAlteracao();
-      mostrarSucesso(data?.mensagem || 'Entrega física confirmada com sucesso!');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao confirmar entrega.');
-    } finally {
-      setEntregandoContaId(null);
-    }
-  };
-
-  const handleConfirmarCancelamentoItem = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!itemParaCancelar || !motivoCancelamento.trim()) return;
-    setCancelandoItem(true);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/contas/${itemParaCancelar.contaId}/itens/${itemParaCancelar.itemId}/cancelar`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        body: JSON.stringify({ motivo: motivoCancelamento.trim() })
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Não foi possível cancelar o item da conta.');
-      }
-      const data = await res.json().catch(() => null);
-      await carregarFicha();
-      setItemParaCancelar(null);
-      setMotivoCancelamento('');
-      notificarAlteracao();
-      mostrarSucesso(data?.mensagem || 'Item cancelado e reserva física liberada com sucesso!');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao cancelar item.');
-    } finally {
-      setCancelandoItem(false);
-    }
-  };
-
-  const handleRegistrarPagamento = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!contaParaPagar) return;
-    const valorFloat = parseFloat(valorPagamento.replace(',', '.'));
-    if (Number.isNaN(valorFloat) || valorFloat <= 0) {
-      setErro('Informe um valor de pagamento válido maior que zero.');
-      return;
-    }
-    const valorCentavos = Math.round(valorFloat * 100);
-    let taxaCentavos = 0;
-    if (formaPagamento === 'CARTAO' && taxaCartao.trim()) {
-      const taxaFloat = parseFloat(taxaCartao.replace(',', '.'));
-      if (!Number.isNaN(taxaFloat) && taxaFloat > 0) taxaCentavos = Math.round(taxaFloat * 100);
-    }
-
-    setSalvandoPagamento(true);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/contas/${contaParaPagar.id}/pagamentos`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        body: JSON.stringify({
-          valor_centavos: valorCentavos,
-          forma_pagamento: formaPagamento,
-          taxa_cartao_centavos: taxaCentavos
-        })
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao registrar pagamento.');
-      }
-      const dadosPagamento = await res.json().catch(() => null);
-      setUltimoPagamento({
-        valorCentavos,
-        saldoCentavos: Math.max(0, contaParaPagar.valor_total - contaParaPagar.total_pago - valorCentavos),
-        itens: contaParaPagar.itens ?? [],
-        contaId: contaParaPagar.id,
-        pagamentoId: dadosPagamento?.pagamento?.id
-      });
-      await carregarFicha();
-      setContaParaPagar(null);
-      setValorPagamento('');
-      setTaxaCartao('');
-      notificarAlteracao();
-      mostrarSucesso('Pagamento registrado com sucesso!');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao registrar pagamento.');
-    } finally {
-      setSalvandoPagamento(false);
-    }
-  };
-
-  const handleEstornarPagamento = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!pagamentoParaEstornar || !motivoEstorno.trim()) return;
-    setEstornandoPagamento(true);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/pagamentos/${pagamentoParaEstornar.id}/estorno`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        body: JSON.stringify({ motivo: motivoEstorno.trim() })
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao estornar pagamento.');
-      }
-      await carregarFicha();
-      setPagamentoParaEstornar(null);
-      setMotivoEstorno('');
-      notificarAlteracao();
-      mostrarSucesso('Pagamento estornado com sucesso e saldo reaberto!');
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao estornar pagamento.');
-    } finally {
-      setEstornandoPagamento(false);
-    }
-  };
-
-  const handleResolverExcedente = async (excedenteId: string, acao: 'DEVOLVER_DINHEIRO' | 'CONVERTER_CREDITO') => {
-    setResolvendoExcedenteId(excedenteId);
-    setErro(null);
-    try {
-      const res = await fetch(`/api/excedentes/${excedenteId}/resolver`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        body: JSON.stringify({
-          acao,
-          motivo: acao === 'CONVERTER_CREDITO' ? 'Convertido em crédito na carteira' : 'Devolvido em dinheiro/Pix'
-        })
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao resolver excedente.');
-      }
-      await carregarFicha();
-      notificarAlteracao();
-      mostrarSucesso(
-        acao === 'CONVERTER_CREDITO' ? 'Excedente guardado como crédito na carteira!' : 'Devolução de excedente registrada!'
-      );
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao resolver excedente.');
-    } finally {
-      setResolvendoExcedenteId(null);
-    }
-  };
+  const {
+    token,
+    acoes,
+    navigate,
+    ficha,
+    carregando,
+    erro,
+    setErro,
+    sucesso,
+    setSucesso,
+    resumo,
+    carregarFicha,
+    modoEdicao,
+    setModoEdicao,
+    editNome,
+    setEditNome,
+    editTelefone,
+    setEditTelefone,
+    editEndereco,
+    setEditEndereco,
+    salvandoEdicao,
+    confirmandoExclusao,
+    setConfirmandoExclusao,
+    excluindo,
+    visaoSemAguardados,
+    setVisaoSemAguardados,
+    historicoContasAberto,
+    setHistoricoContasAberto,
+    historicoEncomendasAberto,
+    setHistoricoEncomendasAberto,
+    entregandoItemId,
+    entregandoContaId,
+    resolvendoExcedenteId,
+    contaParaPagar,
+    setContaParaPagar,
+    valorPagamento,
+    setValorPagamento,
+    formaPagamento,
+    setFormaPagamento,
+    taxaCartao,
+    setTaxaCartao,
+    salvandoPagamento,
+    itemParaCancelar,
+    setItemParaCancelar,
+    motivoCancelamento,
+    setMotivoCancelamento,
+    cancelandoItem,
+    pagamentoParaEstornar,
+    setPagamentoParaEstornar,
+    motivoEstorno,
+    setMotivoEstorno,
+    estornandoPagamento,
+    ultimoPagamento,
+    setUltimoPagamento,
+    reciboAlvo,
+    setReciboAlvo,
+    handleSalvarEdicao,
+    handleExcluirCliente,
+    handleEntregarItem,
+    handleEntregarTudo,
+    handleConfirmarCancelamentoItem,
+    handleRegistrarPagamento,
+    handleEstornarPagamento,
+    handleResolverExcedente
+  } = useClienteFicha(clienteId);
 
   if (carregando && !ficha) {
     return (
@@ -405,6 +114,81 @@ export function ClienteFichaPage() {
       </Card>
     );
   }
+
+  // Issue #19: pendência na frente, histórico concluído recolhido (nada some).
+  const contasSeparadas = separarAtivasEHistorico(ficha.contas, contaConcluida);
+  const encomendasSeparadas = separarAtivasEHistorico(ficha.encomendas, encomendaConcluida);
+
+  const renderConta = (conta: ContaDTO) => (
+    <ContaCard
+      key={conta.id}
+      conta={conta}
+      visaoSemAguardados={Boolean(visaoSemAguardados[conta.id])}
+      entregandoItemId={entregandoItemId}
+      entregandoContaId={entregandoContaId}
+      resolvendoExcedenteId={resolvendoExcedenteId}
+      onAlternarVisao={() => setVisaoSemAguardados((prev) => ({ ...prev, [conta.id]: !prev[conta.id] }))}
+      onAbrirPagamento={(c, sugerido) => {
+        setContaParaPagar(c);
+        setValorPagamento((sugerido / 100).toFixed(2));
+        setFormaPagamento('PIX');
+        setTaxaCartao('');
+      }}
+      onEntregarItem={handleEntregarItem}
+      onEntregarTudo={handleEntregarTudo}
+      onSolicitarCancelamento={(alvo) => {
+        setItemParaCancelar(alvo);
+        setMotivoCancelamento('');
+      }}
+      onSolicitarEstorno={(alvo) => {
+        setPagamentoParaEstornar(alvo);
+        setMotivoEstorno('');
+      }}
+      onResolverExcedente={handleResolverExcedente}
+      onAbrirRecibo={setReciboAlvo}
+    />
+  );
+
+  const renderEncomenda = (enc: (typeof ficha.encomendas)[number]) => (
+    <div key={enc.id} className="rounded-lg border border-border-hairline bg-surface-base p-4 flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-body-md font-bold text-ink-primary">{enc.descricao || 'Encomenda'}</p>
+          <p className="text-meta text-ink-muted">Pedida em {formatarData(enc.criado_em)}</p>
+        </div>
+        <EncomendaStatusBadge status={enc.status} />
+      </div>
+      {enc.itens && enc.itens.length > 0 && (
+        <div className="pt-2 border-t border-border-hairline divide-y divide-border-hairline/60">
+          {enc.itens.map((it) => (
+            <div key={it.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
+              <span className="flex items-center gap-2 min-w-0 text-ink-primary">
+                <FotoProduto url={it.produto_imagem_url} nome={it.produto_nome} tamanho="sm" />
+                <span className="truncate">
+                  {it.quantidade}x {it.produto_nome || 'Produto'}
+                  {it.variante ? <span className="text-ink-secondary"> ({it.variante})</span> : null}
+                </span>
+              </span>
+              <span className="font-semibold tabular-nums text-ink-secondary shrink-0">
+                {formatarReais(it.preco_unitario_centavos * it.quantidade)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const botaoHistorico = (rotulo: string, aberto: boolean, onAlternar: () => void) => (
+    <button
+      type="button"
+      onClick={onAlternar}
+      aria-expanded={aberto}
+      className="w-full min-h-touch-target px-3 rounded-md border border-border-hairline bg-surface-sunken text-body-md font-semibold text-ink-secondary hover:text-ink-primary text-left"
+    >
+      {aberto ? '▾' : '▸'} {rotulo}
+    </button>
+  );
 
   return (
     <div className="flex flex-col gap-5" aria-label="Ficha da Cliente">
@@ -523,8 +307,8 @@ export function ClienteFichaPage() {
           <Card className="overflow-hidden">
             <Tabs defaultValue="contas">
               <TabsList>
-                <TabsTrigger value="contas">Contas e Entregas ({ficha.contas.length})</TabsTrigger>
-                <TabsTrigger value="encomendas">Encomendas ({ficha.encomendas.length})</TabsTrigger>
+                <TabsTrigger value="contas">Contas e Entregas ({contasSeparadas.ativas.length})</TabsTrigger>
+                <TabsTrigger value="encomendas">Encomendas ({encomendasSeparadas.ativas.length})</TabsTrigger>
                 <TabsTrigger value="pagamentos">Pagamentos ({resumo.pagamentos.length})</TabsTrigger>
               </TabsList>
 
@@ -538,37 +322,23 @@ export function ClienteFichaPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-4">
-                    {ficha.contas.map((conta) => (
-                      <ContaCard
-                        key={conta.id}
-                        conta={conta}
-                        visaoSemAguardados={Boolean(visaoSemAguardados[conta.id])}
-                        entregandoItemId={entregandoItemId}
-                        entregandoContaId={entregandoContaId}
-                        resolvendoExcedenteId={resolvendoExcedenteId}
-                        onAlternarVisao={() =>
-                          setVisaoSemAguardados((prev) => ({ ...prev, [conta.id]: !prev[conta.id] }))
-                        }
-                        onAbrirPagamento={(c, sugerido) => {
-                          setContaParaPagar(c);
-                          setValorPagamento((sugerido / 100).toFixed(2));
-                          setFormaPagamento('PIX');
-                          setTaxaCartao('');
-                        }}
-                        onEntregarItem={handleEntregarItem}
-                        onEntregarTudo={handleEntregarTudo}
-                        onSolicitarCancelamento={(alvo) => {
-                          setItemParaCancelar(alvo);
-                          setMotivoCancelamento('');
-                        }}
-                        onSolicitarEstorno={(alvo) => {
-                          setPagamentoParaEstornar(alvo);
-                          setMotivoEstorno('');
-                        }}
-                        onResolverExcedente={handleResolverExcedente}
-                        onAbrirRecibo={setReciboAlvo}
-                      />
-                    ))}
+                    {contasSeparadas.ativas.length === 0 ? (
+                      <p className="text-body-md text-ink-secondary">
+                        Nenhuma conta em aberto ou em andamento. As compras concluídas estão no histórico abaixo.
+                      </p>
+                    ) : (
+                      contasSeparadas.ativas.map(renderConta)
+                    )}
+                    {contasSeparadas.historico.length > 0 && (
+                      <>
+                        {botaoHistorico(
+                          `Histórico concluído (${contasSeparadas.historico.length}) — entregue e pago`,
+                          historicoContasAberto,
+                          () => setHistoricoContasAberto((v) => !v)
+                        )}
+                        {historicoContasAberto && contasSeparadas.historico.map(renderConta)}
+                      </>
+                    )}
                   </div>
                 )}
               </TabsContent>
@@ -583,36 +353,23 @@ export function ClienteFichaPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3">
-                    {ficha.encomendas.map((enc) => (
-                      <div
-                        key={enc.id}
-                        className="rounded-lg border border-border-hairline bg-surface-base p-4 flex flex-col gap-2.5"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="text-body-md font-bold text-ink-primary">{enc.descricao || 'Encomenda'}</p>
-                            <p className="text-meta text-ink-muted">Pedida em {formatarData(enc.criado_em)}</p>
-                          </div>
-                          <EncomendaStatusBadge status={enc.status} />
-                        </div>
-
-                        {enc.itens && enc.itens.length > 0 && (
-                          <div className="pt-2 border-t border-border-hairline divide-y divide-border-hairline/60">
-                            {enc.itens.map((it) => (
-                              <div key={it.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
-                                <span className="text-ink-primary">
-                                  {it.quantidade}x {it.produto_nome || 'Produto'}
-                                  {it.variante ? <span className="text-ink-secondary"> ({it.variante})</span> : null}
-                                </span>
-                                <span className="font-semibold tabular-nums text-ink-secondary">
-                                  {formatarReais(it.preco_unitario_centavos * it.quantidade)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
+                    {encomendasSeparadas.ativas.length === 0 ? (
+                      <p className="text-body-md text-ink-secondary">
+                        Nenhuma encomenda em andamento. As entregues e canceladas estão no histórico abaixo.
+                      </p>
+                    ) : (
+                      encomendasSeparadas.ativas.map(renderEncomenda)
+                    )}
+                    {encomendasSeparadas.historico.length > 0 && (
+                      <>
+                        {botaoHistorico(
+                          `Histórico (${encomendasSeparadas.historico.length}) — entregues e canceladas`,
+                          historicoEncomendasAberto,
+                          () => setHistoricoEncomendasAberto((v) => !v)
                         )}
-                      </div>
-                    ))}
+                        {historicoEncomendasAberto && encomendasSeparadas.historico.map(renderEncomenda)}
+                      </>
+                    )}
                   </div>
                 )}
               </TabsContent>

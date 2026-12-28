@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { apiFetch } from '../lib/api';
 import type { MarcaDTO } from '../types/produto';
 
 interface MarcasModalProps {
@@ -32,15 +33,7 @@ export function MarcasModal({
     setCarregando(true);
     setErro(null);
     try {
-      const headers: Record<string, string> = {};
-      if (sessionToken) {
-        headers['Authorization'] = `Bearer ${sessionToken}`;
-      }
-      const res = await fetch('/api/marcas', { headers });
-      if (!res.ok) {
-        throw new Error('Falha ao carregar marcas.');
-      }
-      const data = await res.json();
+      const data = await apiFetch<MarcaDTO[]>('/marcas', sessionToken ?? null);
       setMarcas(data);
     } catch (err: any) {
       setErro(err.message || 'Erro ao carregar marcas.');
@@ -70,26 +63,13 @@ export function MarcasModal({
     const percentualNumero = percentual.trim() !== '' ? parseFloat(percentual.replace(',', '.')) : null;
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json'
-      };
-      if (sessionToken) {
-        headers['Authorization'] = `Bearer ${sessionToken}`;
-      }
-
-      const res = await fetch('/api/marcas', {
+      await apiFetch('/marcas', sessionToken ?? null, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           nome: nome.trim(),
           percentual_padrao: percentualNumero
         })
       });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao cadastrar marca.');
-      }
 
       setNome('');
       setPercentual('');
@@ -110,26 +90,13 @@ export function MarcasModal({
     const percentualNumero = percentualEdicao.trim() !== '' ? parseFloat(percentualEdicao.replace(',', '.')) : null;
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json'
-      };
-      if (sessionToken) {
-        headers['Authorization'] = `Bearer ${sessionToken}`;
-      }
-
-      const res = await fetch(`/api/marcas/${id}`, {
+      await apiFetch(`/marcas/${id}`, sessionToken ?? null, {
         method: 'PUT',
-        headers,
         body: JSON.stringify({
           nome: nomeEdicao.trim(),
           percentual_padrao: percentualNumero
         })
       });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao atualizar marca.');
-      }
 
       setMarcaEditandoId(null);
       await carregarMarcas();
@@ -146,20 +113,9 @@ export function MarcasModal({
     setErro(null);
 
     try {
-      const headers: Record<string, string> = {};
-      if (sessionToken) {
-        headers['Authorization'] = `Bearer ${sessionToken}`;
-      }
-
-      const res = await fetch(`/api/marcas/${id}`, {
-        method: 'DELETE',
-        headers
+      await apiFetch(`/marcas/${id}`, sessionToken ?? null, {
+        method: 'DELETE'
       });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => null);
-        throw new Error(errorData?.detail || 'Erro ao excluir marca.');
-      }
 
       await carregarMarcas();
       onMarcasAtualizadas?.();

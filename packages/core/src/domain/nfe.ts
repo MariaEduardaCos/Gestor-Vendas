@@ -365,9 +365,29 @@ export function sugerirMarcaPorEmitente(
 
 function paraCentavosBr(raw: string | null | undefined): number {
   if (!raw) return 0;
-  const limpo = raw.trim().replace(/\./g, '').replace(',', '.');
-  const n = Number(limpo);
+  const limpo = raw.trim().replace(/\s+/g, '');
+  if (!limpo || limpo.startsWith('-')) return 0;
+
+  const semMilhar = limpo.includes(',') ? limpo.replace(/\./g, '') : limpo;
+  const partes = semMilhar.split(',');
+  if (partes.length <= 2 && /^\d+$/.test(partes[0]) && (!partes[1] || /^\d+$/.test(partes[1]))) {
+    const inteiro = Number(partes[0]);
+    const frac = partes[1] ?? '';
+    const centavosBase = Number(frac.slice(0, 2).padEnd(2, '0'));
+    const terceiroDigito = frac.length >= 3 ? Number(frac[2]) : 0;
+    const total = inteiro * 100 + centavosBase + (terceiroDigito >= 5 ? 1 : 0);
+    return Number.isSafeInteger(total) && total >= 0 ? total : 0;
+  }
+
+  const n = Number(limpo.replace(/\./g, '').replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+}
+
+function parsearQuantidadeBr(raw: string): number {
+  const limpo = raw.trim();
+  const normalizado = limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo;
+  const n = Number(normalizado);
+  return Number.isFinite(n) && n > 0 ? Math.max(1, Math.round(n)) : 1;
 }
 
 function dataBrParaIso(raw: string | null | undefined): string | null {
@@ -381,7 +401,8 @@ function dataBrParaIso(raw: string | null | undefined): string | null {
  * Faz o parse do texto extraído de um DANFE em PDF (gerado pelos portais das marcas).
  * Usa a estrutura oficial da Receita Federal: chave de 44 dígitos, número/série,
  * totais (produtos, frete, desconto, nota), tabela de itens (código, descrição,
- * NCM 8 dígitos, CFOP 4 dígitos, unidade, quantidade, valor unitário e total) e duplicatas.
+ * NCM 8 dígitos, CST junto ou separado em origem+CST, CFOP 4 dígitos, unidade,
+ * quantidade, valor unitário com 2+ casas decimais e valor total) e duplicatas.
  */
 export function parsearTextoDanfePdf(texto: string): NotaFiscalParseada {
   if (!texto || typeof texto !== 'string' || texto.trim().length < 40) {
@@ -447,11 +468,26 @@ export function parsearTextoDanfePdf(texto: string): NotaFiscalParseada {
   const valorTotalNotaCentavos = buscarValorApos(/VALOR\s+TOTAL\s+DA\s+NOTA[^\d]{0,30}(\d{1,3}(?:\.\d{3})*,\d{2})/i);
 
   // 6. Itens da tabela de produtos do DANFE:
-  // Padrão padrão: <cProd> <descricao> <NCM 8 digitos> <CST 3-4 digitos> <CFOP 4 digitos> <UN> <QTD> <V.UNIT> <V.TOTAL>
+  // Padrão: <cProd> <descricao> <NCM 8 digitos> <CST 3-4 digitos ou "0 60"> <CFOP 4 digitos> <UN> <QTD> <V.UNIT 2+ casas> <V.TOTAL>
   const regexLinhaProduto =
-    /^([A-Za-z0-9._-]{2,20})\s+(.+?)\s+(\d{8})\s+(\d{3,4})\s+(\d{4})\s+([A-Za-z]{1,6})\s+(\d+(?:[.,]\d+)?)\s+(\d{1,3}(?:\.\d{3})*,\d{2,4})\s+(\d{1,3}(?:\.\d{3})*,\d{2})/;
+    /^([A-Za-z0-9._-]{2,20})\s+(.+?)\s+(\d{8})\s+(?:\d\s+\d{2,3}|\d{3,4})\s+(\d{4})\s+([A-Za-z]{1,6})\s+(\d{1,3}(?:\.\d{3})*(?:,\d+)?|\d+(?:[.,]\d+)?)\s+(\d{1,3}(?:\.\d{3})*,\d{2,})\s+(\d{1,3}(?:\.\d{3})*,\d{2,})/;
 
-  const itensBrutos: Array<{
+  const regexFimOuCabecalhoTabela =
+    /^(?:DADOS\s+ADICIONAIS|INFORMA[ÇC][ÕO]ES\s+COMPLEMENTARES|C[ÁA]LCULO\s+DO\s+(?:ISSQN|IMPOSTO)|RESERVADO\s+AO\s+FISCO|DANFE\b|DOCUMENTO\s+AUXILIAR|CHAVE\s+DE\s+ACESSO|DADOS\s+DOS\s+PRODUTOS|C[ÓO]D(?:IGO)?\.?\s*(?:DO\s+)?PROD|DESCRI[ÇC][ÃA]O\s+DO\s+PROD|FATURA|DUPLICATA|TRANSPORTADOR|DESTINAT[ÁA]RIO|VALOR\s+TOTAL|BASE\s+DE\s+C[ÁA]LCULO|PROTOCOLO\s+DE\s+AUTORIZA|P[ÁA]GINA\s+\d|FOLHA\s+\d|CONTINUA[ÇC][ÃA]O\b|CONTINUA\s+NA\s+PR[ÓO]XIMA)/i;
+
+  const ehContinuacaoDescricao = (linha: string): boolean => {
+    if (linha.length < 2 || linha.length > 80) return false;
+    if (regexFimOuCabecalhoTabela.test(linha)) return false;
+    if (!/[A-Za-zÀ-ÿ]/.test(linha)) return false;
+    if (/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(linha)) return false;
+    if (/(?:\d{4}[\s.-]?){10}\d{4}/.test(linha)) return false;
+    if (/\b(?:VALOR\s+APROX|TRIB(?:UTOS)?\s+APROX|ICMS\s+RETIDO|PROCON|DOCUMENTO\s+EMITIDO|NCM\/SH|CFOP)\b/i.test(linha)) {
+      return false;
+    }
+    return true;
+  };
+
+  type ItemBrutoDanfe = {
     numeroItem: number;
     codigoProduto: string;
     ean: string | null;
@@ -459,29 +495,49 @@ export function parsearTextoDanfePdf(texto: string): NotaFiscalParseada {
     quantidade: number;
     valorUnitario: number;
     valorTotalItem: number;
-  }> = [];
+  };
+
+  const itensBrutos: ItemBrutoDanfe[] = [];
+  let ultimoItem: ItemBrutoDanfe | null = null;
 
   for (const linha of linhas) {
     const m = linha.match(regexLinhaProduto);
-    if (!m) continue;
-    const [, cProd, descRaw, , , , , qtdRaw, vUnitRaw, vTotalRaw] = m;
-    const quantidade = Math.max(1, Math.round(Number(qtdRaw.replace(',', '.')) || 1));
-    const valorUnitario = paraCentavosBr(vUnitRaw.replace(/,(\d{2})\d+$/, ',$1'));
-    const valorTotalItem = paraCentavosBr(vTotalRaw) || valorUnitario * quantidade;
+    if (m) {
+      const [, cProd, descRaw, , , , qtdRaw, vUnitRaw, vTotalRaw] = m;
+      const quantidade = parsearQuantidadeBr(qtdRaw);
+      const valorUnitario = paraCentavosBr(vUnitRaw);
+      const valorTotalItem = paraCentavosBr(vTotalRaw) || valorUnitario * quantidade;
 
-    // Se houver EAN (13 dígitos) na descrição ou código
-    const eanNaDesc = descRaw.match(/\b(\d{13})\b/);
-    const ean = limparEan(eanNaDesc?.[1] ?? (cProd.length === 13 ? cProd : null));
+      // Se houver EAN (13 dígitos) na descrição ou código
+      const eanNaDesc = descRaw.match(/\b(\d{13})\b/);
+      const ean = limparEan(eanNaDesc?.[1] ?? (cProd.length === 13 ? cProd : null));
 
-    itensBrutos.push({
-      numeroItem: itensBrutos.length + 1,
-      codigoProduto: cProd.trim(),
-      ean,
-      descricao: descRaw.trim(),
-      quantidade,
-      valorUnitario: valorUnitario > 0 ? valorUnitario : Math.round(valorTotalItem / quantidade),
-      valorTotalItem
-    });
+      ultimoItem = {
+        numeroItem: itensBrutos.length + 1,
+        codigoProduto: cProd.trim(),
+        ean,
+        descricao: descRaw.trim(),
+        quantidade,
+        valorUnitario: valorUnitario > 0 ? valorUnitario : Math.round(valorTotalItem / quantidade),
+        valorTotalItem
+      };
+      itensBrutos.push(ultimoItem);
+      continue;
+    }
+
+    if (ultimoItem) {
+      if (regexFimOuCabecalhoTabela.test(linha)) {
+        ultimoItem = null;
+      } else if (ehContinuacaoDescricao(linha)) {
+        ultimoItem.descricao = `${ultimoItem.descricao} ${linha}`.trim();
+        if (!ultimoItem.ean) {
+          const eanNaCont = linha.match(/\b(\d{13})\b/);
+          if (eanNaCont) ultimoItem.ean = limparEan(eanNaCont[1]);
+        }
+      } else {
+        ultimoItem = null;
+      }
+    }
   }
 
   if (itensBrutos.length === 0) {
