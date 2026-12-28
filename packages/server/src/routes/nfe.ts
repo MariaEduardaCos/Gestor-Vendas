@@ -52,6 +52,8 @@ const MAX_XML_BYTES = 2 * 1024 * 1024; // 2 MB
  *   vincula encomendas pendentes, pré-preenche a conferência e cria boletos sugeridos.
  */
 export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.addHook('preHandler', fastify.requireSession);
+
   fastify.post<{ Body: PreviaNfeBody }>('/api/nfe/previa', async (request, reply) => {
     const session = request.session!;
     const db = request.tenantPrisma!;

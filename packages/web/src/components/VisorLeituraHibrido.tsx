@@ -39,10 +39,20 @@ export function VisorLeituraHibrido({
   const cameraAtivaRef = useRef(false);
   const iniciandoRef = useRef(false);
   const pausadoRef = useRef(pausado);
+  const onCodigoLidoRef = useRef(onCodigoLido);
+  const somHabilitadoRef = useRef(somHabilitado);
 
   useEffect(() => {
     pausadoRef.current = pausado;
   }, [pausado]);
+
+  useEffect(() => {
+    onCodigoLidoRef.current = onCodigoLido;
+  }, [onCodigoLido]);
+
+  useEffect(() => {
+    somHabilitadoRef.current = somHabilitado;
+  }, [somHabilitado]);
 
   // Handler de leitura que aplica o debounce de 1,5s do domínio (FR-009, UX-DR2)
   const processarCodigoCapturado = useCallback(
@@ -56,7 +66,7 @@ export function VisorLeituraHibrido({
         return;
       }
 
-      if (somHabilitado) {
+      if (somHabilitadoRef.current) {
         tocarBipSuave();
       }
 
@@ -68,9 +78,9 @@ export function VisorLeituraHibrido({
         }, 2500);
       }
 
-      onCodigoLido(resultado.codigo);
+      onCodigoLidoRef.current(resultado.codigo);
     },
-    [somHabilitado, onCodigoLido]
+    []
   );
 
   // Parar scanner
@@ -176,7 +186,7 @@ export function VisorLeituraHibrido({
         setIniciandoCamera(false);
       }
     }
-  }, [processarCodigoCapturado]);
+  }, [modo, processarCodigoCapturado]);
 
   // Ciclo de montagem e controle por autoStart e pausado
   useEffect(() => {
