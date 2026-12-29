@@ -38,6 +38,9 @@ interface ItemPrevia {
   sugestao_confianca: 'ALTA' | 'MEDIA' | null;
   sugestao_motivo: 'EAN' | 'CODIGO_PRODUTO' | 'NOME' | null;
   preco_venda_sugerido_centavos: number;
+  custo_estimado_centavos?: number | null;
+  custo_estimado_percentual?: number | null;
+  aviso_custo?: string | null;
   encomendas_aguardando: number;
 }
 
@@ -90,6 +93,9 @@ interface ConfirmacaoResposta {
   codigos_aprendidos: number;
   itens_vinculados_clientes: number;
   boletos_criados: number;
+  itens_custo_estimado?: number;
+  itens_sem_custo?: number;
+  aviso_custo?: string | null;
 }
 
 /** Tela única de importação (issue #40): um arquivo, o sistema detecta se é
@@ -182,6 +188,7 @@ export function ImportarDocumentoPage() {
           ean: it.ean,
           quantidade: it.quantidade,
           custo_real_unitario_centavos: it.custo_real_unitario_centavos,
+          brinde: it.brinde ?? false,
           preco_venda_centavos: produtoId ? null : precoVendaCentavos,
           produto_id: produtoId
         };
@@ -211,7 +218,9 @@ export function ImportarDocumentoPage() {
           `${previa.rotulo_documento} importado com custo real e já no estoque`,
           resp.produtos_criados > 0 ? `${resp.produtos_criados} produto(s) novo(s)` : null,
           resp.codigos_aprendidos > 0 ? `${resp.codigos_aprendidos} código(s) aprendido(s)` : null,
-          resp.boletos_criados > 0 ? `${resp.boletos_criados} boleto(s) criado(s)` : null
+          resp.boletos_criados > 0 ? `${resp.boletos_criados} boleto(s) criado(s)` : null,
+          resp.itens_custo_estimado ? `${resp.itens_custo_estimado} item(ns) com custo estimado pelo percentual da marca` : null,
+          resp.itens_sem_custo ? `${resp.itens_sem_custo} item(ns) com custo desconhecido (sem percentual/preço para estimar)` : null
         ].filter(Boolean);
         acoes.avisar(`${partes.join(' · ')}.`);
       }
@@ -410,11 +419,18 @@ export function ImportarDocumentoPage() {
                         </div>
 
                         <div className="text-left sm:text-right shrink-0">
-                          <p className="text-meta text-ink-muted">Custo real unitário</p>
+                          <p className="text-meta text-ink-muted">
+                            {it.brinde ? 'Custo real unitário' : it.custo_real_unitario_centavos > 0 ? 'Custo real unitário' : 'Sem custo real no documento'}
+                          </p>
                           <p className="text-title-md font-bold tabular-nums text-ink-primary">
-                            {formatarReais(it.custo_real_unitario_centavos)}
+                            {it.brinde || it.custo_real_unitario_centavos > 0
+                              ? formatarReais(it.custo_real_unitario_centavos)
+                              : it.custo_estimado_centavos != null
+                                ? `${formatarReais(it.custo_estimado_centavos)} (estimado${it.custo_estimado_percentual != null ? `, comissão de ${String(it.custo_estimado_percentual).replace('.', ',')}%` : ''})`
+                                : 'Custo desconhecido'}
                           </p>
                           {it.brinde && <p className="text-meta text-status-available font-semibold">Brinde da marca</p>}
+                          {it.aviso_custo && <p className="text-meta text-status-alert max-w-xs">{it.aviso_custo}</p>}
                         </div>
                       </div>
 

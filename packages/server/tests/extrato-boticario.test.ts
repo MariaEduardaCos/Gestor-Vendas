@@ -108,6 +108,7 @@ describe('Importação de extrato O Boticário (Issue #28)', () => {
         codigo_produto: i.codigo_produto,
         quantidade: i.quantidade,
         custo_real_unitario_centavos: i.custo_real_unitario_centavos,
+        brinde: i.brinde ?? false,
         preco_venda_centavos: i.preco_venda_sugerido_centavos,
         produto_id: i.sugestao_produto_id
       }))

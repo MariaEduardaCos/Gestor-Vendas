@@ -144,7 +144,8 @@ export function documentoCompraDeNotaFiscal(
       quantidade: item.quantidade,
       custo_real_unitario_centavos: item.custo_real_unitario_centavos,
       preco_revenda_centavos: null,
-      brinde: item.custo_real_unitario_centavos === 0
+      // NF-e/DANFE sem custo real não é brinde: estima pelo percentual ou avisa.
+      brinde: false
     })),
     parcelas: nota.duplicatas.map((d) => ({ numero: d.numero, vencimento: d.vencimento, valor_centavos: d.valor_centavos })),
     total_produtos_centavos: nota.total_produtos_centavos,

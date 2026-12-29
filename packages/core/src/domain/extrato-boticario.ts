@@ -84,7 +84,9 @@ export function parsearTextoExtratoBoticario(texto: string): ExtratoBoticarioPar
       const [, codigo, qtdRaw, descricao, tabela, praticado, revenda, aPagar, lucro, operacao] = m;
       const quantidade = Math.max(1, Number(qtdRaw) || 1);
       const valorAPagar = centavosBr(aPagar);
-      const brinde = /brinde/i.test(operacao) || valorAPagar === 0;
+      // Brinde é a operação do extrato; venda com a pagar zero é documento sem
+      // custo real (estima pelo percentual), não brinde de custo zero.
+      const brinde = /brinde/i.test(operacao);
       ultimo = {
         numero_item: itens.length + 1,
         codigo_revista: codigo,

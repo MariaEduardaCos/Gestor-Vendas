@@ -23,11 +23,11 @@ describe('documentoCompraDeNotaFiscal', () => {
     expect(doc.parcelas).toEqual([{ numero: '001', vencimento: '2027-01-20', valor_centavos: 7000 }]);
     expect(doc.valor_total_centavos).toBe(7000);
   });
-  it('código não numérico não vira código de revista e custo zero é brinde', () => {
+  it('código não numérico não vira código de revista e custo zero na NF-e não é brinde (estima/avisa)', () => {
     const doc = documentoCompraDeNotaFiscal(nota, 'DANFE_PDF');
     expect(doc.origem).toBe('DANFE_PDF');
     expect(doc.itens[1].codigo_revista).toBeNull();
-    expect(doc.itens[1].brinde).toBe(true);
+    expect(doc.itens[1].brinde).toBe(false);
   });
 });
 

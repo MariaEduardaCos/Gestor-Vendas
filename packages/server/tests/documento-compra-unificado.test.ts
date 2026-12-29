@@ -135,6 +135,7 @@ describe('Importar documento da compra unificado (#40) + nome do catálogo (#44)
           ean: i.ean,
           quantidade: i.quantidade,
           custo_real_unitario_centavos: i.custo_real_unitario_centavos,
+          brinde: i.brinde ?? false,
           preco_venda_centavos: i.preco_venda_sugerido_centavos,
           produto_id: i.sugestao_produto_id
         }))
