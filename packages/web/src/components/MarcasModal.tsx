@@ -135,9 +135,9 @@ export function MarcasModal({
         {/* Cabeçalho */}
         <div className="p-4 border-b border-border-hairline flex items-center justify-between bg-surface-sunken">
           <div>
-            <h2 className="text-title-lg font-bold text-ink-primary">Marcas & Percentuais</h2>
+            <h2 className="text-title-lg font-bold text-ink-primary">Gerenciar marcas</h2>
             <p className="text-meta text-ink-secondary">
-              Defina o desconto padrão das suas marcas para cálculo automático de custo.
+              Adicione ou remova as marcas que você vende e ajuste a comissão de cada uma. O catálogo entra sozinho, sem carregar à mão.
             </p>
           </div>
           <button

@@ -739,6 +739,11 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
           produto_codigo_revista: item.produto.codigo_revista,
           produto_imagem_url: item.produto.imagem_url,
           marca_nome: item.produto.marca?.nome ?? null,
+          // Para o "+ Unidades" abrir com o custo (estimado ou manual) já preenchido (issue #43).
+          produto_preco_venda_centavos: item.produto.preco_venda_centavos,
+          produto_custo_centavos: item.produto.custo_centavos,
+          produto_proveniencia_custo: item.produto.proveniencia_custo,
+          marca_percentual_padrao: item.produto.marca?.percentual_padrao ?? null,
           presentes: item.presentes,
           reservados: item.reservados,
           pronta_entrega: item.pronta_entrega,

@@ -23,6 +23,7 @@ export interface ProdutoDTO {
   operacao_id: string;
   marca_id: string | null;
   marca_nome: string | null;
+  marca_percentual_padrao?: number | null;
   nome: string;
   variante: string | null;
   codigo_barras: string | null;

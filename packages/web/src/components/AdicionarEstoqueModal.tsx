@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FotoProduto } from './FotoProduto';
 import { apiFetch, formatarReais } from '../lib/api';
-import { dataBrParaIso } from '@consultorasync/core';
+import { dataBrParaIso, percentualSugeridoMarca } from '@consultorasync/core';
 
 export interface ProdutoParaEstoque {
   id: string;
@@ -10,6 +10,10 @@ export interface ProdutoParaEstoque {
   imagem_url?: string | null;
   marca_nome?: string | null;
   custo_centavos?: number | null;
+  /** Preço de revista e comissão da marca: estimam o custo na hora se ele ainda não estiver gravado (issue #43). */
+  preco_venda_centavos?: number | null;
+  marca_percentual_padrao?: number | null;
+  proveniencia_custo?: string | null;
 }
 
 interface Props {
@@ -35,9 +39,25 @@ function textoParaCentavos(t: string): number | null | 'invalido' {
 }
 
 /** Somar unidades que chegaram: comprou fora do pedido, ganhou, achou na gaveta. */
+/**
+ * Custo que abre preenchido: o gravado no produto ou, se ainda não houver,
+ * a estimativa pelo percentual da marca sobre o preço de revista (issue #43).
+ */
+function custoInicialDe(produto: ProdutoParaEstoque | null): { centavos: number | null; estimado: boolean; percentual: number | null } {
+  if (!produto) return { centavos: null, estimado: false, percentual: null };
+  const percentual = produto.marca_percentual_padrao ?? percentualSugeridoMarca(produto.marca_nome);
+  if (produto.custo_centavos !== null && produto.custo_centavos !== undefined) {
+    return { centavos: produto.custo_centavos, estimado: produto.proveniencia_custo === 'ESTIMADO_PERCENTUAL', percentual };
+  }
+  if (produto.preco_venda_centavos && produto.preco_venda_centavos > 0 && percentual !== null) {
+    return { centavos: Math.round(produto.preco_venda_centavos * (1 - percentual / 100)), estimado: true, percentual };
+  }
+  return { centavos: null, estimado: false, percentual };
+}
+
 export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, sessionToken, onClose, onAdicionado }: Props) {
   const [quantidade, setQuantidade] = useState(1);
-  const [custo, setCusto] = useState('');
+  const [custo, setCusto] = useState(() => centavosParaTexto(custoInicialDe(produto).centavos));
   const [validade, setValidade] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -45,7 +65,7 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
   useEffect(() => {
     if (isOpen && produto) {
       setQuantidade(1);
-      setCusto(centavosParaTexto(produto.custo_centavos));
+      setCusto(centavosParaTexto(custoInicialDe(produto).centavos));
       setValidade('');
       setErro(null);
     }
@@ -73,7 +93,9 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
     setSalvando(true);
     setErro(null);
     try {
-      const custoMudou = typeof custoCentavos === 'number' && custoCentavos !== produto.custo_centavos;
+      // Salvar sem mexer na estimativa não a transforma em custo manual (issue #43):
+      // só grava como custo dela o valor que ela realmente alterou.
+      const custoMudou = typeof custoCentavos === 'number' && custoCentavos !== custoInicialDe(produto).centavos;
       await apiFetch(`/estoque/${produto.id}/entrada`, sessionToken ?? null, {
         method: 'POST',
         body: JSON.stringify({
@@ -91,6 +113,7 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
     }
   };
 
+  const inicial = custoInicialDe(produto);
   const nome = `${produto.nome}${produto.variante ? ` — ${produto.variante}` : ''}`;
   const botaoQtd =
     'w-12 h-12 min-w-[48px] rounded-md bg-surface-base border-2 border-border-strong hover:bg-surface-sunken disabled:opacity-40 text-2xl font-bold text-ink-primary flex items-center justify-center';
@@ -183,7 +206,14 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
           {custoInvalido ? (
             <p className="text-meta text-status-alert">Digite só o valor, por exemplo 25,90.</p>
           ) : (
-            total !== null && quantidade > 1 && <p className="text-meta text-ink-muted">Total: {formatarReais(total)}</p>
+            <>
+              {inicial.estimado && inicial.centavos !== null && custoCentavos === inicial.centavos && (
+                <p className="text-meta text-ink-muted">
+                  Custo estimado{inicial.percentual !== null ? ` pela sua comissão de ${String(inicial.percentual).replace('.', ',')}%` : ''} sobre o preço de revista — ajuste se pagou outro valor.
+                </p>
+              )}
+              {total !== null && quantidade > 1 && <p className="text-meta text-ink-muted">Total: {formatarReais(total)}</p>}
+            </>
           )}
         </div>
 

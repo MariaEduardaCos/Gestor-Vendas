@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import {
   Marca,
+  Produto,
   gerarUuidV7,
   normalizarTexto,
   percentualSugeridoMarca,
@@ -116,7 +117,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
-  // POST /api/marcas/catalogo-automatico/sincronizar - ciclo oficial novo entra sozinho (issue #32).
+  // POST /api/marcas/catalogo-automatico/sincronizar - catálogo entra sozinho, sem botão manual (issues #32/#42).
   // A tela de marcas chama ao abrir; preserva percentual ajustado, códigos e fotos aprendidos.
   fastify.post(
     '/api/marcas/catalogo-automatico/sincronizar',
@@ -282,6 +283,24 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
           atualizado_em: new Date()
         }
       });
+
+      // Comissão nova vale na hora para as estimativas dos produtos da marca (issue #43);
+      // custo informado manualmente nunca é sobrescrito.
+      if (atualizada.percentual_padrao !== null && atualizada.percentual_padrao !== existente.percentual_padrao) {
+        const produtos = await request.tenantPrisma.produto.findMany({
+          where: { marca_id: atualizada.id, proveniencia_custo: { not: 'INFORMADO_MANUAL' } },
+          select: { id: true, preco_venda_centavos: true }
+        });
+        for (const produto of produtos) {
+          const { custoCentavos, provenienciaCusto } = Produto.calcularCusto(produto.preco_venda_centavos, {
+            percentualDescontoMarca: atualizada.percentual_padrao
+          });
+          await request.tenantPrisma.produto.updateMany({
+            where: { id: produto.id, operacao_id: session.operacaoId },
+            data: { custo_centavos: custoCentavos, proveniencia_custo: provenienciaCusto }
+          });
+        }
+      }
 
       // Auditoria nominal com operador e timestamp UTC
       await request.tenantPrisma.registroAuditoria.create({

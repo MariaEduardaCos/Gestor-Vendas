@@ -231,7 +231,7 @@ export function EntrarPage() {
                 <fieldset className="flex flex-col gap-1.5">
                   <legend className="text-label-strong">Quais marcas você revende?</legend>
                   <div className="flex flex-wrap gap-2 mt-1">
-                    {marcasDisponiveis.map(({ marca, produtos }) => {
+                    {marcasDisponiveis.map(({ marca }) => {
                       const marcada = marcasEscolhidas.includes(marca);
                       return (
                         <label
@@ -248,7 +248,7 @@ export function EntrarPage() {
                             }
                             className="w-4 h-4 accent-brand-primary"
                           />
-                          {marca} <span className="text-meta text-ink-muted">({produtos} produtos)</span>
+                          {marca}
                         </label>
                       );
                     })}

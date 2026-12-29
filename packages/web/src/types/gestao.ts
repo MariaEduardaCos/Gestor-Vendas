@@ -66,6 +66,10 @@ export interface EstoqueLinha {
   produto_codigo_revista: string | null;
   produto_imagem_url: string | null;
   marca_nome: string | null;
+  produto_preco_venda_centavos?: number;
+  produto_custo_centavos?: number | null;
+  produto_proveniencia_custo?: string | null;
+  marca_percentual_padrao?: number | null;
   presentes: number;
   reservados: number;
   pronta_entrega: number;

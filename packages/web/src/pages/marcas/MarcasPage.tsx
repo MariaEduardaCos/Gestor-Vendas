@@ -4,7 +4,6 @@ import { apiFetch, formatarData, useApiGet } from '../../lib/api';
 import { useSessao } from '../../app/SessaoContext';
 import { useAcoes } from '../../app/AcoesContext';
 import { Botao, CabecalhoPagina, Cartao } from '../../layout/ui';
-import { CatalogoModal } from './CatalogoModal';
 
 export interface MarcaDTO {
   id: string;
@@ -13,8 +12,6 @@ export interface MarcaDTO {
   pedido_minimo_centavos?: number | null;
   catalogo_ciclo: string | null;
   catalogo_atualizado_em: string | null;
-  quantidade_produtos: number;
-  catalogo_compartilhado_quantidade: number;
   catalogo_oficial_ciclo?: string | null;
 }
 
@@ -29,7 +26,7 @@ interface Escolha {
 
 interface MarcaCriada {
   nome: string;
-  catalogo_automatico: { carregado: boolean; ciclo?: string; novos?: number; erro?: string } | null;
+  catalogo_automatico: { carregado: boolean; ciclo?: string; erro?: string } | null;
 }
 
 export function MarcasPage() {
@@ -37,7 +34,6 @@ export function MarcasPage() {
   const { avisar } = useAcoes();
   const { dados } = useApiGet<MarcaDTO[]>('/marcas');
   const minhas = dados ?? [];
-  const [catalogoDe, setCatalogoDe] = useState<MarcaDTO | null>(null);
 
   // Marcas conhecidas que a revendedora ainda não adicionou + campo para outra marca.
   const disponiveis = useMemo(
@@ -140,9 +136,9 @@ export function MarcasPage() {
       avisar(
         'Marcas salvas. Comissão e pedido mínimo serão usados automaticamente nos pedidos.' +
           (comCatalogo.length > 0
-            ? ` Catálogo já carregado: ${comCatalogo.map((c) => `${c.nome} (${c.catalogo_automatico?.ciclo}, ${c.catalogo_automatico?.novos} produtos)`).join(', ')}.`
+            ? ` Catálogo já carregado: ${comCatalogo.map((c) => `${c.nome} (${c.catalogo_automatico?.ciclo})`).join(', ')}.`
             : '') +
-          (comErro.length > 0 ? ` Não consegui carregar o catálogo de ${comErro.map((c) => c.nome).join(', ')} agora; use Recarregar catálogo no cartão da marca.` : '')
+          (comErro.length > 0 ? ` Não consegui carregar o catálogo de ${comErro.map((c) => c.nome).join(', ')} agora; ele entra sozinho ao abrir esta tela de novo.` : '')
       );
     } catch (e) {
       avisar((e as Error).message);
@@ -151,11 +147,22 @@ export function MarcasPage() {
     }
   };
 
+  const remover = async (m: MarcaDTO) => {
+    if (!window.confirm(`Remover a marca "${m.nome}" das marcas que você vende? Os produtos dela continuam no seu estoque, só ficam sem marca.`)) return;
+    try {
+      await apiFetch(`/marcas/${m.id}`, token, { method: 'DELETE' });
+      notificarAlteracao();
+      avisar(`Marca ${m.nome} removida.`);
+    } catch (e) {
+      avisar((e as Error).message);
+    }
+  };
+
   return (
     <>
       <CabecalhoPagina
         titulo="Marcas e catálogos"
-        descricao="Escolha as marcas que você vende e guarde a sua comissão de cada uma. Marca com catálogo oficial já entra com o catálogo do ciclo carregado e ele se atualiza sozinho a cada ciclo novo."
+        descricao="Adicione ou remova as marcas que você vende e guarde a sua comissão de cada uma. O catálogo entra e se atualiza sozinho a cada ciclo novo — não precisa carregar à mão."
         acoes={<Botao onClick={salvar}>{salvando ? 'Salvando…' : 'Salvar marcas'}</Botao>}
       />
 
@@ -190,39 +197,25 @@ export function MarcasPage() {
               <p className="text-meta text-ink-secondary">
                 {m.catalogo_ciclo
                   ? `Catálogo: ${m.catalogo_ciclo} · atualizado em ${formatarData(m.catalogo_atualizado_em)}`
-                  : 'Nenhum catálogo carregado'}{' '}
-                · {m.quantidade_produtos} produto(s)
+                  : 'Catálogo ainda não carregado'}
               </p>
-              {m.catalogo_oficial_ciclo ? (
-                <>
-                  <p className="text-meta text-status-available font-semibold">
-                    Catálogo oficial atualizado automaticamente a cada ciclo novo — sem precisar carregar à mão.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setCatalogoDe(m)}
-                    className="self-start min-h-[36px] text-meta text-ink-secondary underline underline-offset-2 hover:text-brand-primary"
-                  >
-                    Recarregar catálogo (exceção)
-                  </button>
-                </>
+              {m.catalogo_oficial_ciclo || m.catalogo_ciclo ? (
+                <p className="text-meta text-status-available font-semibold">
+                  Catálogo atualizado automaticamente a cada ciclo novo — sem precisar carregar à mão.
+                </p>
               ) : (
-                <>
-                  <p className="text-meta text-ink-secondary">
-                    Sem catálogo oficial desta marca no sistema: o catálogo não carrega sozinho.
-                    {m.catalogo_compartilhado_quantidade > 0
-                      ? ` Há ${m.catalogo_compartilhado_quantidade} produtos no catálogo compartilhado para usar na carga manual.`
-                      : ' Carregue a lista do ciclo manualmente.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setCatalogoDe(m)}
-                    className="min-h-[44px] rounded-md border border-brand-primary text-brand-primary font-semibold hover:bg-brand-subtle"
-                  >
-                    {m.catalogo_ciclo ? 'Atualizar catálogo manualmente' : 'Carregar catálogo manualmente'}
-                  </button>
-                </>
+                <p className="text-meta text-ink-secondary">
+                  Sem catálogo pronto desta marca ainda: quando houver, ele entra sozinho. Por enquanto, cadastre os produtos à mão no estoque.
+                </p>
               )}
+              <button
+                type="button"
+                onClick={() => remover(m)}
+                aria-label={`Remover marca ${m.nome}`}
+                className="self-start min-h-[36px] text-meta text-status-alert underline underline-offset-2 hover:font-semibold"
+              >
+                Remover marca
+              </button>
             </Cartao>
           ))}
         </div>
@@ -311,17 +304,6 @@ export function MarcasPage() {
         <CampoPercentual valor={outraPercentual} onChange={setOutraPercentual} rotulo="Comissão da outra marca" />
       </div>
 
-      {catalogoDe && (
-        <CatalogoModal
-          marca={catalogoDe}
-          onClose={() => setCatalogoDe(null)}
-          onAplicado={(r) => {
-            setCatalogoDe(null);
-            notificarAlteracao();
-            avisar(`Catálogo ${r.ciclo} salvo: ${r.novos} novos, ${r.precos_alterados} preços atualizados.`);
-          }}
-        />
-      )}
     </>
   );
 }

@@ -156,9 +156,16 @@ export async function aplicarCatalogoMarca(
 
       const atual = porId.get(acao.produtoId)!;
       if (acao.tipo === 'SEM_MUDANCA') {
+        // Preço igual, mas a estimativa acompanha a comissão atual da marca (issue #43);
+        // custo manual continua intocado.
+        const estimativa =
+          atual.proveniencia_custo === 'INFORMADO_MANUAL' || marca.percentual_padrao === null
+            ? null
+            : Produto.calcularCusto(atual.preco_venda_centavos, { percentualDescontoMarca: marca.percentual_padrao });
         await tx.produto.updateMany({
           where: { id: atual.id, operacao_id: ctx.operacaoId },
           data: {
+            ...(estimativa ? { custo_centavos: estimativa.custoCentavos, proveniencia_custo: estimativa.provenienciaCusto } : {}),
             ciclo_catalogo: ciclo,
             codigo_barras: atual.codigo_barras ?? linha.codigoBarras,
             codigo_revista: linha.codigoRevista ?? atual.codigo_revista,
@@ -295,10 +302,12 @@ export async function carregarCatalogoAutomatico(
 }
 
 /**
- * Ciclo oficial novo entra sozinho: sincroniza as marcas da operação cujo ciclo
- * carregado difere do oficial disponível. Compartilhado de comunidade não entra
- * sozinho em marca já existente (só na criação); percentual e códigos/fotos
- * aprendidos são preservados pela aplicação.
+ * Catálogo entra sozinho, sem botão manual (issue #42): sincroniza as marcas da
+ * operação cujo ciclo carregado difere do oficial disponível. Marca existente ainda
+ * sem nenhum catálogo carregado também recebe o compartilhado disponível — sem isso
+ * ela ficaria sem catálogo para sempre, já que a tela não tem mais carga manual.
+ * Compartilhado não substitui um catálogo já carregado (não repricing silencioso da
+ * comunidade); percentual e códigos/fotos aprendidos são preservados pela aplicação.
  */
 export async function sincronizarCatalogosAutomaticos(
   db: TenantPrismaClient,
@@ -307,7 +316,7 @@ export async function sincronizarCatalogosAutomaticos(
   const marcas = await db.marca.findMany({ orderBy: { nome: 'asc' } });
   const atualizadas = [];
   for (const marca of marcas) {
-    const resumo = await carregarCatalogoAutomatico(db, ctx, marca, { somenteOficial: true });
+    const resumo = await carregarCatalogoAutomatico(db, ctx, marca, { somenteOficial: marca.catalogo_ciclo !== null });
     if (resumo) {
       atualizadas.push({
         marca_id: marca.id,

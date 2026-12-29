@@ -21,6 +21,8 @@ export function produtoParaDTO(p: ProdutoDb & { marca: Marca | null; itens_estoq
     operacao_id: p.operacao_id,
     marca_id: p.marca_id,
     marca_nome: p.marca?.nome ?? null,
+    /** Comissão da marca, para a tela estimar o custo na hora (issue #43). */
+    marca_percentual_padrao: p.marca?.percentual_padrao ?? null,
     nome: p.nome,
     variante: p.variante,
     codigo_barras: p.codigo_barras,
