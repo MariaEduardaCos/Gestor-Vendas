@@ -592,6 +592,18 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
           createProblemDetails(404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.')
         );
       }
+      // Foto do catálogo (ou já cadastrada) tem prioridade máxima (29/12/2026):
+      // a busca na web só entra quando o produto não tem foto nenhuma.
+      if (produto.imagem_url?.trim()) {
+        return reply.status(409).type('application/problem+json').send(
+          createProblemDetails(
+            409,
+            'FOTO_CATALOGO_PRIORITARIA',
+            'Produto Já Tem Foto',
+            'Este produto já tem foto (do catálogo ou cadastrada), que tem prioridade. A foto da web só é usada quando o produto não tem foto; remova a foto atual antes, se quiser trocar.'
+          )
+        );
+      }
       const validacao = await validarImagemConfirmada(request.body?.url ?? '');
       if (!validacao.ok) {
         return reply.status(400).type('application/problem+json').send(

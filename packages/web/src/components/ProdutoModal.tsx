@@ -68,6 +68,8 @@ export function ProdutoModal({
     if (isOpen) {
       carregarMarcas();
       setErro(null);
+      setCandidatasFoto([]);
+      setAvisoFoto(null);
 
       if (produtoParaEditar) {
         setMarcaId(produtoParaEditar.marca_id || '');
@@ -120,6 +122,8 @@ export function ProdutoModal({
   }, [isOpen, produtoParaEditar, marcas, dadosIniciais, marcaId]);
 
   const buscarFotoNaWeb = async () => {
+    // Foto do catálogo tem prioridade: com foto, a busca nem é oferecida.
+    if (imagemUrl) return;
     if (!nome.trim()) {
       setAvisoFoto('Informe o nome do produto para buscar a foto.');
       return;
@@ -354,18 +358,25 @@ export function ProdutoModal({
                 <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
               )}
               <div className="flex flex-col items-start gap-1">
-                <button type="button" disabled={buscandoFoto} onClick={() => void buscarFotoNaWeb()} className="text-meta font-bold text-brand-primary underline min-h-[36px] disabled:opacity-50">
-                  {buscandoFoto ? 'Buscando foto na web...' : 'Buscar foto na web'}
-                </button>
+                {!imagemUrl && (
+                  <button type="button" disabled={buscandoFoto} onClick={() => void buscarFotoNaWeb()} className="text-meta font-bold text-brand-primary underline min-h-[36px] disabled:opacity-50">
+                    {buscandoFoto ? 'Buscando foto na web...' : 'Buscar foto na web'}
+                  </button>
+                )}
                 {imagemUrl && (
-                  <button type="button" onClick={() => setImagemUrl(null)} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
+                  <button type="button" onClick={() => { setImagemUrl(null); setAvisoFoto(null); }} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
                     Remover foto
                   </button>
                 )}
               </div>
             </div>
+            {imagemUrl && !avisoFoto && (
+              <p className="text-meta text-ink-secondary">
+                Este produto já tem foto (do catálogo ou cadastrada), que tem prioridade — por isso a busca na web não aparece. Remova a foto se quiser buscar outra.
+              </p>
+            )}
             {avisoFoto && <p className="text-meta text-ink-secondary">{avisoFoto}</p>}
-            {candidatasFoto.length > 0 && (
+            {!imagemUrl && candidatasFoto.length > 0 && (
               <div className="grid grid-cols-4 gap-2">
                 {candidatasFoto.map((c) => (
                   <button
