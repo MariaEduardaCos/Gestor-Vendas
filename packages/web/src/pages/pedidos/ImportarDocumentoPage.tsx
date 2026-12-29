@@ -38,6 +38,8 @@ interface ItemPrevia {
   sugestao_confianca: 'ALTA' | 'MEDIA' | null;
   sugestao_motivo: 'EAN' | 'CODIGO_PRODUTO' | 'NOME' | null;
   preco_venda_sugerido_centavos: number;
+  // Só NF-e/DANFE rateia frete no custo real; extrato não traz o campo.
+  frete_rateado_centavos?: number;
   custo_estimado_centavos?: number | null;
   custo_estimado_percentual?: number | null;
   aviso_custo?: string | null;
@@ -420,7 +422,7 @@ export function ImportarDocumentoPage() {
 
                         <div className="text-left sm:text-right shrink-0">
                           <p className="text-meta text-ink-muted">
-                            {it.brinde ? 'Custo real unitário' : it.custo_real_unitario_centavos > 0 ? 'Custo real unitário' : 'Sem custo real no documento'}
+                            {it.brinde || it.custo_real_unitario_centavos > 0 ? 'Custo real unitário' : 'Sem custo real no documento'}
                           </p>
                           <p className="text-title-md font-bold tabular-nums text-ink-primary">
                             {it.brinde || it.custo_real_unitario_centavos > 0
@@ -431,6 +433,11 @@ export function ImportarDocumentoPage() {
                           </p>
                           {it.brinde && <p className="text-meta text-status-available font-semibold">Brinde da marca</p>}
                           {it.aviso_custo && <p className="text-meta text-status-alert max-w-xs">{it.aviso_custo}</p>}
+                          {(it.frete_rateado_centavos ?? 0) > 0 && (
+                            <p className="text-meta text-ink-muted tabular-nums">
+                              inclui {formatarReais(it.frete_rateado_centavos ?? 0)} de frete
+                            </p>
+                          )}
                         </div>
                       </div>
 

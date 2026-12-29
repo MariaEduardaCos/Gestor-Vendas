@@ -8,6 +8,7 @@ import {
   hojeNoFuso
 } from '@consultorasync/core';
 import { sincronizarLotes } from '../services/lotes-estoque.js';
+import { avisoSemCusto, ehCustoRealOuManual, estimarCusto, percentualEfetivoMarca } from '../services/custo-produto.js';
 
 interface EstoqueInicialBody {
   produto_id: string;
@@ -55,7 +56,8 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Busca produto garantindo isolamento multi-inquilino (AD-1)
       const produto = await request.tenantPrisma.produto.findUnique({
-        where: { id: produto_id.trim() }
+        where: { id: produto_id.trim() },
+        include: { marca: true }
       });
 
       if (!produto) {
@@ -68,6 +70,11 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
           )
         );
       }
+      // Produto ainda sem custo entrando no estoque: estima pelo percentual da marca.
+      const estimativaInicial =
+        produto.custo_centavos === null && !ehCustoRealOuManual(produto.proveniencia_custo)
+          ? estimarCusto(produto.preco_venda_centavos, produto.marca)
+          : null;
 
       const estoqueExistente = await request.tenantPrisma.estoqueItem.findFirst({
         where: { produto_id: produto.id }
@@ -218,6 +225,12 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
             }
           });
 
+          if (estimativaInicial) {
+            await tx.produto.updateMany({
+              where: { id: produto.id, operacao_id: session.operacaoId, custo_centavos: null },
+              data: { custo_centavos: estimativaInicial.custo_centavos, proveniencia_custo: estimativaInicial.proveniencia_custo }
+            });
+          }
           return { estoquePersistido: ep, movPersistida: mp };
         }
       );
@@ -229,6 +242,13 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
         presentes: estoquePersistido.presentes,
         reservados: estoquePersistido.reservados,
         pronta_entrega: estoquePersistido.pronta_entrega,
+        custo_centavos: estimativaInicial?.custo_centavos ?? produto.custo_centavos,
+        proveniencia_custo: estimativaInicial?.proveniencia_custo ?? produto.proveniencia_custo,
+        custo_estimado_percentual: estimativaInicial?.percentual ?? null,
+        aviso_custo:
+          (estimativaInicial?.custo_centavos ?? produto.custo_centavos) === null
+            ? avisoSemCusto({ marca: produto.marca, precoCentavos: produto.preco_venda_centavos })
+            : null,
         criado_em: estoquePersistido.criado_em.toISOString(),
         atualizado_em: estoquePersistido.atualizado_em.toISOString(),
         movimentacao: {
@@ -289,12 +309,31 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: produtoId.trim() } });
+      const produto = await request.tenantPrisma.produto.findUnique({
+        where: { id: produtoId.trim() },
+        include: { marca: true }
+      });
       if (!produto) {
         return reply.status(404).type('application/problem+json').send(
           createProblemDetails(404, 'PRODUTO_NAO_ENCONTRADO', 'Produto Não Encontrado', 'O produto informado não existe nesta operação.')
         );
       }
+
+      // Sem custo digitado: vale o custo já gravado ou a estimativa pelo percentual
+      // da marca sobre o preço — nunca lote com zero silencioso. Sem marca/percentual,
+      // lote sem custo e aviso honesto na resposta.
+      const estimativaEntrada =
+        !temCusto && produto.custo_centavos === null && !ehCustoRealOuManual(produto.proveniencia_custo)
+          ? estimarCusto(produto.preco_venda_centavos, produto.marca)
+          : null;
+      const custoLoteCentavos = temCusto
+        ? custo_unitario_centavos
+        : (produto.custo_centavos ?? estimativaEntrada?.custo_centavos ?? null);
+      const provenienciaLote = temCusto
+        ? 'INFORMADO_MANUAL'
+        : estimativaEntrada
+          ? estimativaEntrada.proveniencia_custo
+          : produto.proveniencia_custo;
 
       const existente = await request.tenantPrisma.estoqueItem.findFirst({ where: { produto_id: produto.id } });
       const item = existente
@@ -360,7 +399,7 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
             operacao_id: session.operacaoId,
             produto_id: produto.id,
             quantidade,
-            custo_unitario_centavos: temCusto ? custo_unitario_centavos : null,
+            custo_unitario_centavos: custoLoteCentavos,
             validade: validadeIso,
             entrada_em: hojeNoFuso(),
             origem: 'ENTRADA_MANUAL'
@@ -371,6 +410,11 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
           await tx.produto.update({
             where: { id: produto.id },
             data: { custo_centavos: custo_unitario_centavos, proveniencia_custo: 'INFORMADO_MANUAL' }
+          });
+        } else if (estimativaEntrada) {
+          await tx.produto.updateMany({
+            where: { id: produto.id, operacao_id: session.operacaoId, custo_centavos: null },
+            data: { custo_centavos: estimativaEntrada.custo_centavos, proveniencia_custo: estimativaEntrada.proveniencia_custo }
           });
         }
 
@@ -387,7 +431,7 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
               quantidade,
               presentes_anterior: antes.presentes,
               presentes_posterior: item.presentes,
-              custo_unitario_centavos: temCusto ? custo_unitario_centavos : undefined
+              custo_unitario_centavos: custoLoteCentavos ?? undefined, proveniencia_custo: provenienciaLote
             })
           }
         });
@@ -400,7 +444,14 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
         produto_id: estoque.produto_id,
         presentes: estoque.presentes,
         reservados: estoque.reservados,
-        pronta_entrega: estoque.pronta_entrega
+        pronta_entrega: estoque.pronta_entrega,
+        custo_unitario_centavos: custoLoteCentavos,
+        proveniencia_custo: provenienciaLote,
+        custo_estimado_percentual: estimativaEntrada?.percentual ?? null,
+        aviso_custo:
+          custoLoteCentavos === null
+            ? avisoSemCusto({ marca: produto.marca, precoCentavos: produto.preco_venda_centavos })
+            : null
       });
     }
   );
@@ -739,6 +790,14 @@ export const estoqueRoutes: FastifyPluginAsync = async (fastify) => {
           produto_codigo_revista: item.produto.codigo_revista,
           produto_imagem_url: item.produto.imagem_url,
           marca_nome: item.produto.marca?.nome ?? null,
+          // Para o "+ Unidades" abrir com o custo (estimado ou manual) já preenchido (issue #43).
+          produto_preco_venda_centavos: item.produto.preco_venda_centavos,
+          produto_custo_centavos: item.produto.custo_centavos,
+          produto_proveniencia_custo: item.produto.proveniencia_custo,
+          marca_percentual_padrao: percentualEfetivoMarca(item.produto.marca),
+          aviso_custo: item.produto.custo_centavos === null
+            ? avisoSemCusto({ marca: item.produto.marca, precoCentavos: item.produto.preco_venda_centavos })
+            : null,
           presentes: item.presentes,
           reservados: item.reservados,
           pronta_entrega: item.pronta_entrega,

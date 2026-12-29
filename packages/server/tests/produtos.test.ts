@@ -175,12 +175,13 @@ describe('Story 1.3: Produtos, Variantes, Preço de Venda e Custo por Marca', ()
   });
 
   it('deve armazenar custo NULL e proveniencia DESCONHECIDO se ausente percentual e custo manual (FR-012, AD-2)', async () => {
-    // Cria marca sem percentual padrão (ex: Boticário sem percentual cadastrado)
+    // Marca desconhecida sem percentual padrão nem de referência: sem estimativa.
+    // (Marca conhecida sem percentual usa o de referência — ordem da Maria 29/12/2026.)
     const marcaBoticario = await prisma.marca.create({
       data: {
         id: gerarUuidV7(),
         operacao_id: operacaoAId,
-        nome: 'O Boticário',
+        nome: 'Marca Sem Referencia Teste',
         percentual_padrao: null
       }
     });

@@ -8,7 +8,7 @@ export interface MarcaDTO {
   atualizado_em: string;
 }
 
-export type ProvenienciaCusto = 'INFORMADO_MANUAL' | 'ESTIMADO_PERCENTUAL' | 'DESCONHECIDO';
+export type ProvenienciaCusto = 'INFORMADO_MANUAL' | 'INFORMADO' | 'ESTIMADO_PERCENTUAL' | 'DESCONHECIDO';
 
 export interface CodigoProdutoDTO {
   id: string;
@@ -23,6 +23,9 @@ export interface ProdutoDTO {
   operacao_id: string;
   marca_id: string | null;
   marca_nome: string | null;
+  marca_percentual_padrao?: number | null;
+  custo_estimado_percentual?: number | null;
+  aviso_custo?: string | null;
   nome: string;
   variante: string | null;
   codigo_barras: string | null;
