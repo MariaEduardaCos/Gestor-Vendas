@@ -351,9 +351,11 @@ export function ProdutoModal({
               <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
             )}
             <div className="flex flex-col gap-1">
-              {produtoParaEditar ? (
+              {produtoParaEditar && imagemUrl && imagemOrigem !== 'UPLOAD' ? (
+                <p className="text-meta text-ink-secondary">Foto do catálogo — o envio só aparece quando o produto não tem foto.</p>
+              ) : produtoParaEditar ? (
                 <label className="text-meta font-semibold text-brand-primary underline min-h-[36px] flex items-center cursor-pointer">
-                  {enviandoFoto ? 'Enviando foto…' : imagemUrl ? 'Trocar pela minha foto' : 'Enviar foto do produto'}
+                  {enviandoFoto ? 'Enviando foto…' : imagemUrl ? 'Trocar minha foto' : 'Enviar foto do produto'}
                   <input
                     type="file"
                     accept="image/*"
@@ -388,7 +390,7 @@ export function ProdutoModal({
               ) : (
                 <p className="text-meta text-ink-secondary">Salve o produto para poder enviar a sua foto.</p>
               )}
-              {imagemUrl && (
+              {imagemUrl && (!produtoParaEditar || imagemOrigem === 'UPLOAD') && (
                 <button
                   type="button"
                   className="text-meta font-semibold text-ink-secondary underline min-h-[36px] text-left"

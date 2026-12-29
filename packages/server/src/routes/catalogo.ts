@@ -27,6 +27,27 @@ interface ImportarCatalogoBody {
 
 const MAX_ITENS = 2000;
 
+
+/**
+ * Prioridade máxima da foto do catálogo (decisão da Maria, 29/12/2026; ADR 0003):
+ * se a linha do ciclo traz imagem, ela volta a ser a exibida mesmo havendo upload
+ * próprio — o upload não é apagado, fica preservado em imagem_anterior_url.
+ * Sem imagem na linha, a foto atual (upload ou catálogo) fica como está.
+ */
+export function fotoDoCiclo(
+  atual: { imagem_url: string | null; imagem_origem: string | null; imagem_anterior_url: string | null },
+  imagemLinha: string | null
+): { imagem_url: string | null; imagem_origem: string | null; imagem_anterior_url: string | null } {
+  if (!imagemLinha) {
+    return { imagem_url: atual.imagem_url, imagem_origem: atual.imagem_origem, imagem_anterior_url: atual.imagem_anterior_url };
+  }
+  return {
+    imagem_url: imagemLinha,
+    imagem_origem: 'CATALOGO',
+    imagem_anterior_url: atual.imagem_origem === 'UPLOAD' ? atual.imagem_url : atual.imagem_anterior_url
+  };
+}
+
 export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/catalogo/sugestoes — catálogo da campanha das marcas da conta (catálogo virtual:
   // nada é copiado; produto_id diz quais a revendedora já tem)
@@ -172,6 +193,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
                 codigo_barras: novo.codigoBarras,
                 codigo_revista: novo.codigoRevista,
                 imagem_url: imagemSegura(linha.imagemUrl),
+                imagem_origem: imagemSegura(linha.imagemUrl) ? 'CATALOGO' : null,
                 preco_venda_centavos: novo.precoVendaCentavos,
                 custo_centavos: novo.custoCentavos,
                 proveniencia_custo: novo.provenienciaCusto,
@@ -190,7 +212,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
                 ciclo_catalogo: cicloLimpo,
                 codigo_barras: atual.codigo_barras ?? linha.codigoBarras,
                 codigo_revista: linha.codigoRevista ?? atual.codigo_revista,
-                imagem_url: atual.imagem_url ?? imagemSegura(linha.imagemUrl)
+                ...fotoDoCiclo(atual, imagemSegura(linha.imagemUrl))
               }
             });
             await sincronizarCodigosDoEspelho(
@@ -223,7 +245,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
               proveniencia_custo: atualizado.provenienciaCusto,
               codigo_barras: atualizado.codigoBarras,
               codigo_revista: linha.codigoRevista ?? atual.codigo_revista,
-              imagem_url: atual.imagem_url ?? imagemSegura(linha.imagemUrl),
+              ...fotoDoCiclo(atual, imagemSegura(linha.imagemUrl)),
               ciclo_catalogo: cicloLimpo
             }
           });

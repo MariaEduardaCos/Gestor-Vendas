@@ -853,8 +853,10 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
   );
 
   // POST /api/produtos/:id/foto - Upload de foto própria (#29, Supabase Storage custo zero).
-  // A foto chega reduzida pelo navegador; o servidor valida e guarda. Sem configuração
-  // do Supabase, responde indisponível com aviso honesto e nada quebra.
+  // Prioridade máxima da foto do catálogo (decisão da Maria, 29/12/2026): o upload só
+  // entra quando o produto não tem foto, ou para substituir o próprio upload. A foto
+  // chega reduzida pelo navegador; o servidor valida e guarda. Sem configuração do
+  // Supabase, responde indisponível com aviso honesto e nada quebra.
   fastify.post<{ Params: { id: string }; Body: { tipo?: string; imagem_base64?: string } }>(
     '/api/produtos/:id/foto',
     { preHandler: fastify.requireSession, bodyLimit: 600 * 1024 },
@@ -869,6 +871,13 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
       if (!produto) {
         return reply.status(404).type('application/problem+json').send(createProblemDetails(
           404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.'));
+      }
+      // Foto do catálogo (ou de origem não-upload, incl. origem nula de catálogo/online)
+      // nunca é substituída por upload: a revendedora só envia foto quando não há foto.
+      if (produto.imagem_url && produto.imagem_origem !== 'UPLOAD') {
+        return reply.status(409).type('application/problem+json').send(createProblemDetails(
+          409, 'FOTO_CATALOGO_PRIORITARIA', 'Foto do catálogo tem prioridade',
+          'Este produto já tem foto do catálogo, que tem prioridade e não é substituída por foto enviada. O envio só aparece quando o produto não tem foto.'));
       }
       try {
         const foto = validarFoto(request.body?.tipo, request.body?.imagem_base64);
@@ -905,7 +914,10 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
           404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.'));
       }
       const cfg = configStorage();
-      const caminhoAntigo = cfg ? caminhoDaUrlPublica(cfg, produto.imagem_url) : null;
+      // Upload exibido, ou upload preservado em imagem_anterior_url atrás da foto do
+      // catálogo: nos dois casos remover apaga o arquivo próprio, nunca a foto do catálogo.
+      const urlUpload = produto.imagem_origem === 'UPLOAD' ? produto.imagem_url : produto.imagem_anterior_url;
+      const caminhoAntigo = cfg && urlUpload ? caminhoDaUrlPublica(cfg, urlUpload) : null;
       const atualizado = await request.tenantPrisma.produto.update({
         where: { id: produto.id },
         data: {
@@ -914,7 +926,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
           imagem_anterior_url: null
         }
       });
-      if (cfg && produto.imagem_origem === 'UPLOAD' && caminhoAntigo) await apagarFoto(cfg, caminhoAntigo);
+      if (cfg && caminhoAntigo) await apagarFoto(cfg, caminhoAntigo);
       return reply.send({ imagem_url: atualizado.imagem_url, imagem_origem: atualizado.imagem_origem });
     }
   );
