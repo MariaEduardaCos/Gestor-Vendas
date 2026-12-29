@@ -14,6 +14,9 @@ interface ProdutoModalProps {
   onAbrirGerenciadorMarcas?: () => void;
 }
 
+// Upload de foto própria custo zero (#29); foto do catálogo tem prioridade máxima.
+import { FotoUploadProduto } from './FotoUploadProduto';
+
 export function ProdutoModal({
   isOpen,
   produtoParaEditar,
@@ -31,6 +34,8 @@ export function ProdutoModal({
   const [codigoBarras, setCodigoBarras] = useState('');
   const [codigoRevista, setCodigoRevista] = useState('');
   const [imagemUrl, setImagemUrl] = useState<string | null>(null);
+  const [imagemOrigem, setImagemOrigem] = useState<string | null>(null);
+
   const [precoVendaReais, setPrecoVendaReais] = useState('');
   const [informarCustoManual, setInformarCustoManual] = useState(false);
   const [custoManualReais, setCustoManualReais] = useState('');
@@ -88,6 +93,7 @@ export function ProdutoModal({
           .then((lista) => { if (Array.isArray(lista)) setCodigos(lista); })
           .catch(() => undefined);
         setImagemUrl(produtoParaEditar.imagem_url ?? null);
+        setImagemOrigem(produtoParaEditar.imagem_origem ?? null);
         setPrecoVendaReais((produtoParaEditar.preco_venda_centavos / 100).toFixed(2).replace('.', ','));
 
         if (produtoParaEditar.proveniencia_custo === 'INFORMADO_MANUAL' && produtoParaEditar.custo_centavos !== null) {
@@ -280,6 +286,30 @@ export function ProdutoModal({
       return;
     }
 
+    // Foto do catálogo tem prioridade máxima (#29): não sai nem é trocada por
+    // foto da web ao salvar. Upload próprio removido apaga o arquivo e restaura
+    // a foto anterior; foto nova escolhida na web ganha origem WEB_NOME.
+    const fotoOriginalCatalogo = Boolean(
+      produtoParaEditar?.imagem_url && produtoParaEditar.imagem_origem !== 'UPLOAD' && produtoParaEditar.imagem_origem !== 'WEB_NOME'
+    );
+    if (fotoOriginalCatalogo && imagemUrl !== produtoParaEditar?.imagem_url) {
+      setErro('Foto do catálogo tem prioridade máxima e não é removida nem trocada por foto enviada ou da web. O envio só aparece quando o produto não tem foto.');
+      return;
+    }
+    let imagemUrlSalvar = imagemUrl;
+    let imagemOrigemSalvar = imagemUrl ? imagemOrigem : null;
+    if (imagemUrl && imagemOrigem !== 'UPLOAD' && imagemUrl !== produtoParaEditar?.imagem_url && imagemUrl !== dadosIniciais?.imagemUrl) {
+      imagemOrigemSalvar = 'WEB_NOME';
+    }
+    if (produtoParaEditar && !imagemUrl && imagemOrigem === 'UPLOAD') {
+      const resFoto = await fetch(`/api/produtos/${produtoParaEditar.id}/foto`, {
+        method: 'DELETE',
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+      }).catch(() => null);
+      const dadosFoto = resFoto?.ok ? await resFoto.json().catch(() => null) : null;
+      if (dadosFoto) { imagemUrlSalvar = dadosFoto.imagem_url; imagemOrigemSalvar = dadosFoto.imagem_origem; }
+    }
+
     setSalvando(true);
     setErro(null);
 
@@ -289,7 +319,8 @@ export function ProdutoModal({
       variante: variante.trim() ? variante.trim() : null,
       codigo_barras: codigoBarras.trim() ? codigoBarras.trim() : null,
       codigo_revista: codigoRevista.trim() ? codigoRevista.trim() : null,
-      imagem_url: imagemUrl,
+      imagem_url: imagemUrlSalvar,
+      imagem_origem: imagemOrigemSalvar,
       preco_venda_centavos: precoVendaCentavos
     };
 
@@ -413,6 +444,14 @@ export function ProdutoModal({
             )}
           </div>
           {/* Marca com atalho para gerenciar */}
+          <FotoUploadProduto
+            produtoId={produtoParaEditar?.id ?? null}
+            imagemUrl={imagemUrl}
+            imagemOrigem={imagemOrigem}
+            sessionToken={sessionToken}
+            onFotoEnviada={(url, origem) => { setImagemUrl(url); setImagemOrigem(origem); setCandidatasFoto([]); setAvisoFoto(null); }}
+            onErro={setErro}
+          />
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-meta text-ink-secondary font-semibold">Marca do Produto</label>

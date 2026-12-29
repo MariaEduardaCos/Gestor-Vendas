@@ -33,6 +33,7 @@ export function produtoParaDTO(p: ProdutoDb & { marca: Marca | null; itens_estoq
       ? { codigos: p.codigos.map((c) => ({ id: c.id, tipo: c.tipo, valor: c.valor, fonte: c.fonte, criado_em: c.criado_em.toISOString() })) }
       : {}),
     imagem_url: p.imagem_url,
+    imagem_origem: p.imagem_origem ?? null,
     ...infoCiclo(p),
     preco_venda_centavos: p.preco_venda_centavos,
     preco_venda_formatado: Centavos.deInteiro(p.preco_venda_centavos).paraFormatado(),

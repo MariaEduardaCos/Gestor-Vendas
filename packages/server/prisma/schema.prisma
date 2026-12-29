@@ -213,6 +213,10 @@ model Produto {
   codigo_revista       String?
   /// Endereço (https) da foto do produto, quando veio do catálogo ou da pesquisa online
   imagem_url           String?
+  /// De onde veio a foto atual: CATALOGO | ONLINE_CODIGO | UPLOAD | WEB_NOME
+  imagem_origem        String?
+  /// Foto anterior (catálogo/online) guardada para restaurar ao remover o upload
+  imagem_anterior_url  String?
   preco_venda_centavos Int
   custo_centavos       Int?
   proveniencia_custo   String   @default("DESCONHECIDO")

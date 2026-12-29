@@ -35,6 +35,10 @@ function filtroPorCodigo(entrada: string, operacaoId: string) {
   return filtroProdutoPorCodigo(entrada, operacaoId);
 }
 
+/** Origens de foto aceitas do cadastro; qualquer outra vira null (tratada como foto já cadastrada). */
+const ORIGENS_FOTO = new Set(['CATALOGO', 'ONLINE_CODIGO', 'UPLOAD', 'WEB_NOME']);
+const origemFotoValida = (v: string | null | undefined): string | null => (v && ORIGENS_FOTO.has(v) ? v : null);
+
 const problemaCodigo = (reply: any, e: ErroCodigoProduto) =>
   reply.status(e.status).type('application/problem+json').send(createProblemDetails(e.status, e.tipo, e.titulo, e.message));
 
@@ -45,6 +49,7 @@ interface ProdutoBody {
   codigo_barras?: string | null;
   codigo_revista?: string | null;
   imagem_url?: string | null;
+  imagem_origem?: string | null;
   preco_venda_centavos: number;
   custo_manual_centavos?: number | null;
   custo_centavos?: number | null;
@@ -60,6 +65,13 @@ interface ProdutosQuery {
   deslocamento?: string;
 }
 
+// Upload de foto própria custo zero (#29, Supabase Storage).
+import {
+  FotoInvalida, StorageIndisponivel, apagarFoto, caminhoDaUrlPublica, caminhoFoto,
+  configStorage, enviarFoto, validarFoto
+} from '../services/foto-produto-storage.js';
+import { randomUUID } from 'node:crypto';
+
 export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /api/produtos - Cadastrar produto ou variante com cálculo dinâmico de custo
   fastify.post<{ Body: ProdutoBody }>(
@@ -73,6 +85,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigo_barras,
         codigo_revista,
         imagem_url,
+        imagem_origem,
         preco_venda_centavos,
         custo_manual_centavos,
         custo_centavos,
@@ -145,6 +158,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
           codigo_barras: produtoDomain.codigoBarras,
           codigo_revista: produtoDomain.codigoRevista,
           imagem_url: imagemSegura(imagem_url),
+          imagem_origem: imagemSegura(imagem_url) ? origemFotoValida(imagem_origem) : null,
           preco_venda_centavos: produtoDomain.precoVendaCentavos,
           custo_centavos: produtoDomain.custoCentavos,
           proveniencia_custo: produtoDomain.provenienciaCusto,
@@ -184,6 +198,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigo_revista: produto.codigo_revista,
         codigos: codigosCriado.map(codigoParaDTO),
         imagem_url: produto.imagem_url,
+        imagem_origem: produto.imagem_origem ?? null,
+
         ...infoCiclo(produto),
         ...infoCustoProduto(produto, produto.marca),
         preco_venda_centavos: produto.preco_venda_centavos,
@@ -269,6 +285,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
             codigo_revista: p.codigo_revista,
             codigos: (p.codigos ?? []).map(codigoParaDTO),
             imagem_url: p.imagem_url,
+            imagem_origem: p.imagem_origem ?? null,
+
             ...infoCiclo(p),
             ...infoCustoProduto(p, p.marca),
             preco_venda_centavos: p.preco_venda_centavos,
@@ -371,6 +389,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
             codigo_revista: p.codigo_revista,
             codigos: (p.codigos ?? []).map(codigoParaDTO),
             imagem_url: p.imagem_url,
+            imagem_origem: p.imagem_origem ?? null,
+
             ...infoCiclo(p),
             ...infoCustoProduto(p, p.marca),
             preco_venda_centavos: p.preco_venda_centavos,
@@ -445,6 +465,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigo_revista: produto.codigo_revista,
         codigos: (produto.codigos ?? []).map(codigoParaDTO),
         imagem_url: produto.imagem_url,
+        imagem_origem: produto.imagem_origem ?? null,
+
         ...infoCiclo(produto),
         ...infoCustoProduto(produto, produto.marca),
         preco_venda_centavos: produto.preco_venda_centavos,
@@ -682,6 +704,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigo_revista: produto.codigo_revista,
         codigos: (produto.codigos ?? []).map(codigoParaDTO),
         imagem_url: produto.imagem_url,
+        imagem_origem: produto.imagem_origem ?? null,
+
         ...infoCiclo(produto),
         ...infoCustoProduto(produto, produto.marca),
         preco_venda_centavos: produto.preco_venda_centavos,
@@ -708,6 +732,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigo_barras,
         codigo_revista,
         imagem_url,
+        imagem_origem,
         preco_venda_centavos,
         custo_manual_centavos,
         custo_centavos,
@@ -833,7 +858,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
           variante: produtoDomain.variante,
           codigo_barras: produtoDomain.codigoBarras,
           codigo_revista: produtoDomain.codigoRevista,
-          ...(imagem_url !== undefined ? { imagem_url: imagemSegura(imagem_url) } : {}),
+          ...(imagem_url !== undefined ? { imagem_url: imagemSegura(imagem_url), imagem_origem: imagemSegura(imagem_url) ? (imagem_origem !== undefined ? origemFotoValida(imagem_origem) : existente.imagem_origem) : null } : {}),
           preco_venda_centavos: produtoDomain.precoVendaCentavos,
           custo_centavos: produtoDomain.custoCentavos,
           proveniencia_custo: produtoDomain.provenienciaCusto,
@@ -871,6 +896,8 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigo_revista: atualizado.codigo_revista,
         codigos: codigosAtualizado.map(codigoParaDTO),
         imagem_url: atualizado.imagem_url,
+        imagem_origem: atualizado.imagem_origem ?? null,
+
         ...infoCiclo(atualizado),
         ...infoCustoProduto(atualizado, atualizado.marca),
         preco_venda_centavos: atualizado.preco_venda_centavos,
@@ -881,6 +908,85 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         criado_em: atualizado.criado_em.toISOString(),
         atualizado_em: atualizado.atualizado_em.toISOString()
       });
+    }
+  );
+
+  // POST /api/produtos/:id/foto - Upload de foto própria (#29, Supabase Storage custo zero).
+  // Prioridade máxima da foto do catálogo (decisão da Maria, 29/12/2026): o upload só
+  // entra quando o produto não tem foto, ou para substituir o próprio upload. A foto
+  // chega reduzida pelo navegador; o servidor valida e guarda. Sem configuração do
+  // Supabase, responde indisponível com aviso honesto e nada quebra.
+  fastify.post<{ Params: { id: string }; Body: { tipo?: string; imagem_base64?: string } }>(
+    '/api/produtos/:id/foto',
+    { preHandler: fastify.requireSession, bodyLimit: 600 * 1024 },
+    async (request, reply) => {
+      const cfg = configStorage();
+      if (!cfg) {
+        return reply.status(503).type('application/problem+json').send(createProblemDetails(
+          503, 'FOTO_NAO_CONFIGURADA', 'Upload de foto não configurado',
+          'O envio de foto ainda não foi configurado neste servidor (Supabase Storage). O restante do app funciona normalmente.'));
+      }
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: request.params.id } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(createProblemDetails(
+          404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.'));
+      }
+      // Foto do catálogo (ou de origem não-upload, incl. origem nula de catálogo/online)
+      // nunca é substituída por upload: a revendedora só envia foto quando não há foto.
+      if (produto.imagem_url && produto.imagem_origem !== 'UPLOAD') {
+        return reply.status(409).type('application/problem+json').send(createProblemDetails(
+          409, 'FOTO_CATALOGO_PRIORITARIA', 'Foto do catálogo tem prioridade',
+          'Este produto já tem foto do catálogo, que tem prioridade e não é substituída por foto enviada. O envio só aparece quando o produto não tem foto.'));
+      }
+      try {
+        const foto = validarFoto(request.body?.tipo, request.body?.imagem_base64);
+        const caminho = caminhoFoto(produto.operacao_id, produto.id, foto.extensao, randomUUID().slice(0, 8));
+        const url = await enviarFoto(cfg, caminho, foto.tipo, foto.bytes);
+        const anterior = produto.imagem_origem === 'UPLOAD' ? produto.imagem_anterior_url : produto.imagem_url;
+        const atualizado = await request.tenantPrisma.produto.update({
+          where: { id: produto.id },
+          data: { imagem_url: url, imagem_origem: 'UPLOAD', imagem_anterior_url: anterior }
+        });
+        const caminhoAntigo = caminhoDaUrlPublica(cfg, produto.imagem_url);
+        if (produto.imagem_origem === 'UPLOAD' && caminhoAntigo) await apagarFoto(cfg, caminhoAntigo);
+        return reply.send({ imagem_url: atualizado.imagem_url, imagem_origem: atualizado.imagem_origem });
+      } catch (e) {
+        if (e instanceof FotoInvalida) {
+          return reply.status(400).type('application/problem+json').send(createProblemDetails(400, 'FOTO_INVALIDA', 'Foto inválida', e.message));
+        }
+        if (e instanceof StorageIndisponivel) {
+          return reply.status(503).type('application/problem+json').send(createProblemDetails(503, 'FOTO_INDISPONIVEL', 'Foto indisponível', e.message));
+        }
+        throw e;
+      }
+    }
+  );
+
+  // DELETE /api/produtos/:id/foto - Remove a foto enviada e restaura catálogo/placeholder.
+  fastify.delete<{ Params: { id: string } }>(
+    '/api/produtos/:id/foto',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: request.params.id } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(createProblemDetails(
+          404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.'));
+      }
+      const cfg = configStorage();
+      // Upload exibido, ou upload preservado em imagem_anterior_url atrás da foto do
+      // catálogo: nos dois casos remover apaga o arquivo próprio, nunca a foto do catálogo.
+      const urlUpload = produto.imagem_origem === 'UPLOAD' ? produto.imagem_url : produto.imagem_anterior_url;
+      const caminhoAntigo = cfg && urlUpload ? caminhoDaUrlPublica(cfg, urlUpload) : null;
+      const atualizado = await request.tenantPrisma.produto.update({
+        where: { id: produto.id },
+        data: {
+          imagem_url: produto.imagem_origem === 'UPLOAD' ? produto.imagem_anterior_url : produto.imagem_url,
+          imagem_origem: produto.imagem_origem === 'UPLOAD' ? (produto.imagem_anterior_url ? 'CATALOGO' : null) : produto.imagem_origem,
+          imagem_anterior_url: null
+        }
+      });
+      if (cfg && caminhoAntigo) await apagarFoto(cfg, caminhoAntigo);
+      return reply.send({ imagem_url: atualizado.imagem_url, imagem_origem: atualizado.imagem_origem });
     }
   );
 

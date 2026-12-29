@@ -25,6 +25,9 @@ type Db = PrismaClient | Prisma.TransactionClient;
 export const LIMITE_SUGESTOES_PADRAO = 30;
 export const LIMITE_SUGESTOES_MAXIMO = 60;
 
+// Prioridade máxima da foto do catálogo sobre upload próprio (#29).
+import { fotoDoCiclo } from './foto-catalogo-prioridade.js';
+
 interface MarcaDaConta {
   id: string;
   nome: string;
@@ -322,6 +325,19 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
         { id: existente.id, codigo_barras: ref.codigo_barras, codigo_revista: ref.codigo_revista },
         'CATALOGO'
       );
+      // Foto do catálogo tem prioridade máxima sobre upload próprio (#29):
+      // o upload fica preservado em imagem_anterior_url. Foto aprendida é mantida.
+      const atualFoto = await tx.produto.findFirst({ where: { id: existente.id, operacao_id: sessao.operacaoId } });
+      if (
+        atualFoto &&
+        imagemSegura(ref.imagem_url) &&
+        (!atualFoto.imagem_url || atualFoto.imagem_url === imagemSegura(ref.imagem_url) || atualFoto.imagem_origem === 'UPLOAD')
+      ) {
+        await tx.produto.updateMany({
+          where: { id: atualFoto.id, operacao_id: sessao.operacaoId },
+          data: fotoDoCiclo(atualFoto, imagemSegura(ref.imagem_url))
+        });
+      }
       const codigoVinculado = await aprenderCodigoBipado(tx, sessao.operacaoId, existente.id, codigoParaAprender);
       // Custo estimado acompanha a comissão atual da marca (issue #43): produto que ela já
       // tinha sem custo (ou com estimativa velha) ganha a estimativa ao ser usado do catálogo.
@@ -374,6 +390,7 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
         codigo_barras: dominio.codigoBarras,
         codigo_revista: dominio.codigoRevista,
         imagem_url: imagemSegura(ref.imagem_url),
+        imagem_origem: imagemSegura(ref.imagem_url) ? 'CATALOGO' : null,
         preco_venda_centavos: dominio.precoVendaCentavos,
         custo_centavos: dominio.custoCentavos,
         proveniencia_custo: dominio.provenienciaCusto,
