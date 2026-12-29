@@ -58,10 +58,10 @@ test.describe('Fluxos Desktop — Busca rápida e Importação NF-e', () => {
     expect(overflow).toBe(false);
   });
 
-  test('importa XML de NF-e em /pedidos/importar-nfe e abre a conferência pré-preenchida', async ({ page }) => {
+  test('importa XML de NF-e na tela única /pedidos/importar-documento e dá entrada no estoque', async ({ page }) => {
     await entrarComContaDemonstracao(page);
-    await page.goto('/pedidos/importar-nfe');
-    await expect(page.getByRole('heading', { level: 1, name: /Importar NF-e/ })).toBeVisible();
+    await page.goto('/pedidos/importar-documento');
+    await expect(page.getByRole('heading', { level: 1, name: /Importar documento da compra/ })).toBeVisible();
 
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles({
@@ -73,9 +73,9 @@ test.describe('Fluxos Desktop — Busca rápida e Importação NF-e', () => {
     await expect(page.getByText(/HIDRATANTE E2E TESTE 400ML/)).toBeVisible();
     await expect(page.getByText(/EAN 7899563201142/)).toBeVisible();
 
-    await page.getByRole('button', { name: /Confirmar e abrir conferência/ }).click();
-    await expect(page).toHaveURL(/\/pedidos\/.+\/conferencia/);
-    await expect(page.getByRole('heading', { name: 'Conferir caixa da marca' })).toBeVisible();
+    await expect(page.getByText(/Documento reconhecido/)).toBeVisible();
+    await page.getByRole('button', { name: /Confirmar e dar entrada no estoque/ }).click();
+    await expect(page).toHaveURL(/\/estoque/);
     await expect(page.getByText(/HIDRATANTE E2E TESTE 400ML/)).toBeVisible();
   });
 });

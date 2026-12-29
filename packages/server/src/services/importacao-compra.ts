@@ -1,15 +1,23 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   createProblemDetails,
+  detectarTipoDocumentoCompra,
   documentoCompraDeNotaFiscal,
+  DomainError,
+  escolherReferenciaCatalogo,
   gerarUuidV7,
+  limparNomeAbreviadoDocumento,
+  normalizarTexto,
   parsearTextoDanfePdf,
+  parsearTextoExtratoBoticario,
   parsearXmlNfe,
   sugerirCasamentoItemNfe,
-  sugerirMarcaPorEmitente
+  sugerirMarcaPorEmitente,
+  type OrigemDocumentoCompra
 } from '@consultorasync/core';
 import { recalcularStatusEncomendas } from './encomenda-status.js';
 import { receberCompraPorDocumento } from './recebimento-compra.js';
+import { avisoSemCusto, ehCustoRealOuManual, estimarCusto, percentualEfetivoMarca } from './custo-produto.js';
 
 export interface PreviaNfeBody {
   xml?: string;
@@ -21,9 +29,11 @@ interface ItemConfirmacaoNfe {
   codigo_produto?: string | null;
   ean?: string | null;
   quantidade: number;
-  custo_real_unitario_centavos: number;
+  custo_real_unitario_centavos?: number | null;
   preco_venda_centavos?: number | null;
   produto_id?: string | null;
+  /** Brinde/bonificação: custo real zero do documento, não estimar. */
+  brinde?: boolean;
 }
 
 interface DuplicataConfirmacaoNfe {
@@ -53,35 +63,28 @@ const MAX_XML_BYTES = 2 * 1024 * 1024; // 2 MB
  * custo real, códigos aprendidos, vínculo com encomendas e boletos.
  * O extrato de pedido (#28) entrará como segundo adaptador deste serviço.
  */
-export async function previaImportacaoNfe(
-  request: FastifyRequest<{ Body: PreviaNfeBody }>,
-  reply: FastifyReply
-) {
+async function montarPreviaNfe(request: FastifyRequest<{ Body: PreviaNfeBody }>) {
 const session = request.session!;
 const db = request.tenantPrisma!;
 const xml = request.body?.xml;
 const textoPdf = request.body?.texto_pdf;
 
 if ((!xml || typeof xml !== 'string') && (!textoPdf || typeof textoPdf !== 'string')) {
-  return reply
-    .status(400)
-    .type('application/problem+json')
-    .send(
-      createProblemDetails(
-        400,
-        'ARQUIVO_OBRIGATORIO',
-        'Nota fiscal não enviada',
-        'Selecione o arquivo PDF (DANFE) ou XML da NF-e.'
-      )
-    );
+  throw new DomainError(
+    createProblemDetails(
+      400,
+      'ARQUIVO_OBRIGATORIO',
+      'Nota fiscal não enviada',
+      'Selecione o arquivo PDF (DANFE) ou XML da NF-e.'
+    )
+  );
 }
 
 const bruto = xml ?? textoPdf ?? '';
 if (Buffer.byteLength(bruto, 'utf8') > MAX_XML_BYTES) {
-  return reply
-    .status(413)
-    .type('application/problem+json')
-    .send(createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.'));
+  throw new DomainError(
+    createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.')
+  );
 }
 
 // Parse puro em memória (nem XML nem texto do PDF são persistidos no servidor)
@@ -134,23 +137,43 @@ const itensComSugestao = nota.itens.map((item) => {
   const sugestao = sugerirCasamentoItemNfe(item, produtos);
   const produtoSugerido = sugestao ? produtos.find((p) => p.id === sugestao.produto_id) : null;
 
-  // Sugestão de preço de venda caso vire produto novo (usando percentual da marca sugerida ou 30%)
-  const pct = marcaSugerida?.percentual_padrao ?? 30;
-  const fator = pct > 0 && pct < 95 ? 1 - pct / 100 : 0.7;
+  // Preço sugerido só de custo real + percentual da marca (sem genérico
+  // inventado). Sem custo real, prévia mostra estimativa ou aviso honesto.
+  const pct = percentualEfetivoMarca(marcaSugerida);
+  const temCustoReal = item.custo_real_unitario_centavos > 0;
   const precoVendaSugerido =
-    produtoSugerido?.preco_venda_centavos ?? Math.round(item.custo_real_unitario_centavos / fator);
+    produtoSugerido?.preco_venda_centavos ??
+    (temCustoReal && pct !== null && pct > 0 && pct < 95
+      ? Math.round(item.custo_real_unitario_centavos / (1 - pct / 100))
+      : temCustoReal
+        ? item.custo_real_unitario_centavos
+        : 0);
+  const estimativaPrevia = temCustoReal ? null : estimarCusto(precoVendaSugerido, marcaSugerida);
 
   return {
     ...item,
+    descricao_original: item.descricao,
+    nome_exibicao: item.descricao,
+    nome_catalogo: null,
+    origem_nome: 'DOCUMENTO' as const,
+    nome_abreviado_sem_casamento: false,
     sugestao_produto_id: sugestao?.produto_id ?? null,
     sugestao_confianca: sugestao?.confianca ?? null,
     sugestao_motivo: sugestao?.motivo ?? null,
     preco_venda_sugerido_centavos: precoVendaSugerido,
+    brinde: false,
+    custo_estimado_centavos: estimativaPrevia?.custo_centavos ?? null,
+    custo_estimado_percentual: estimativaPrevia?.percentual ?? null,
+    aviso_custo: temCustoReal
+      ? null
+      : estimativaPrevia
+        ? `Sem custo real no documento: custo estimado pela sua comissão de ${String(estimativaPrevia.percentual).replace('.', ',')}% sobre o preço de venda.`
+        : avisoSemCusto({ marca: marcaSugerida, precoCentavos: precoVendaSugerido }),
     encomendas_aguardando: sugestao ? (encomendasPorProduto.get(sugestao.produto_id) ?? 0) : 0
   };
 });
 
-return reply.send({
+return {
   origem,
   ja_importada: Boolean(jaImportado),
   compra_existente_id: compraExistenteId,
@@ -185,41 +208,52 @@ return reply.send({
     encomendas_aguardando: encomendasPorProduto.get(p.id) ?? 0
   })),
   itens: itensComSugestao
-  });
+};
 }
 
-export async function confirmarImportacaoNfe(
+export async function previaImportacaoNfe(
+  request: FastifyRequest<{ Body: PreviaNfeBody }>,
+  reply: FastifyReply
+) {
+  return reply.send(await montarPreviaNfe(request));
+}
+
+interface DocumentoConfirmacao {
+  chaveIdemp: string;
+  numeroPedido: string | null;
+  obsDocumento: string;
+  origemRecebimento: string;
+  fonteCodigo: string;
+  acaoAuditoria: string;
+  rotuloDocumento: string;
+  recursoIdemp: string;
+}
+
+async function confirmarDocumentoCompra(
   fastify: FastifyInstance,
   request: FastifyRequest<{ Body: ConfirmarNfeBody }>,
-  reply: FastifyReply
+  reply: FastifyReply,
+  doc: DocumentoConfirmacao
 ) {
 const session = request.session!;
 const db = request.tenantPrisma!;
 const body = request.body;
 
-const chaveLimpa = (body?.chave_acesso ?? '').replace(/\D/g, '');
-if (chaveLimpa.length !== 44) {
-  return reply
-    .status(400)
-    .type('application/problem+json')
-    .send(createProblemDetails(400, 'CHAVE_INVALIDA', 'Chave da NF-e inválida', 'A chave de acesso deve ter 44 dígitos.'));
-}
-
 if (!body.marca_id) {
   return reply
     .status(400)
     .type('application/problem+json')
-    .send(createProblemDetails(400, 'MARCA_OBRIGATORIA', 'Marca obrigatória', 'Escolha a marca correspondente a esta NF-e.'));
+    .send(createProblemDetails(400, 'MARCA_OBRIGATORIA', 'Marca obrigatória', 'Escolha a marca correspondente a este documento.'));
 }
 
 if (!Array.isArray(body.itens) || body.itens.length === 0) {
   return reply
     .status(400)
     .type('application/problem+json')
-    .send(createProblemDetails(400, 'ITENS_OBRIGATORIOS', 'Sem itens', 'A NF-e precisa ter pelo menos um item.'));
+    .send(createProblemDetails(400, 'ITENS_OBRIGATORIOS', 'Sem itens', 'O documento precisa ter pelo menos um item.'));
 }
 
-const chaveIdemp = `nfe:${chaveLimpa}`;
+const chaveIdemp = doc.chaveIdemp;
 const registroExistente = await db.registroIdempotencia.findUnique({
   where: {
     operacao_id_chave: {
@@ -245,12 +279,35 @@ if (!marca) {
     .send(createProblemDetails(404, 'MARCA_NAO_ENCONTRADA', 'Marca não encontrada', 'A marca escolhida não pertence a esta operação.'));
 }
 
+const semPreco = body.itens.find(
+  (item) =>
+    !item.brinde &&
+    !item.produto_id &&
+    !(item.preco_venda_centavos && item.preco_venda_centavos > 0) &&
+    !(item.custo_real_unitario_centavos && item.custo_real_unitario_centavos > 0)
+);
+if (semPreco) {
+  return reply
+    .status(400)
+    .type('application/problem+json')
+    .send(
+      createProblemDetails(
+        400,
+        'PRECO_OBRIGATORIO_SEM_CUSTO',
+        'Preço de venda obrigatório',
+        `O item "${semPreco.descricao}" veio sem custo real no documento e sem preço de venda: informe o preço na prévia para estimar o custo pelo percentual da marca, ou cadastre o produto antes.`
+      )
+    );
+}
+
 let resultado;
 try {
   resultado = await fastify.prisma.$transaction(async (tx) => {
     let produtosCriados = 0;
     let codigosAprendidos = 0;
     let itensVinculadosClientes = 0;
+    let itensCustoEstimado = 0;
+    let itensSemCusto = 0;
     const encomendasAfetadas = new Set<string>();
     // EC-02: evita duplicar produto quando a mesma NF-e traz o mesmo item em 2 linhas <det>
     const criadosNoLote = new Map<string, string>();
@@ -261,13 +318,8 @@ try {
       ? new Date(`${body.data_emissao.slice(0, 10)}T12:00:00.000Z`)
       : new Date();
 
-  const numeroPedido = body.numero_nota ? `NF ${body.numero_nota}` : null;
-  const obs = [
-    body.observacoes?.trim(),
-    `Importada via NF-e (chave ...${chaveLimpa.slice(-8)})`
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const numeroPedido = doc.numeroPedido;
+  const obs = [body.observacoes?.trim(), doc.obsDocumento].filter(Boolean).join(' · ');
 
   await tx.compraMarca.create({
     data: {
@@ -282,35 +334,68 @@ try {
     }
   });
 
-  const pctMarca = marca.percentual_padrao ?? 30;
-  const fatorMarca = pctMarca > 0 && pctMarca < 95 ? 1 - pctMarca / 100 : 0.7;
+  const pctMarca = percentualEfetivoMarca(marca);
 
   for (const item of body.itens) {
     const qtd = Math.max(1, Math.round(Number(item.quantidade) || 1));
-    const custoUnit = Math.max(0, Math.round(Number(item.custo_real_unitario_centavos) || 0));
+    // Custo real do documento: brinde é zero de verdade; zero/ausente sem
+    // brinde é "documento sem custo" e cai na estimativa (nunca zero silencioso).
+    const custoRealUnitario = item.brinde
+      ? 0
+      : item.custo_real_unitario_centavos && item.custo_real_unitario_centavos > 0
+        ? Math.round(item.custo_real_unitario_centavos)
+        : null;
     const eanLimpo = item.ean ? item.ean.replace(/\D/g, '') : null;
     const codProdLimpo = item.codigo_produto ? item.codigo_produto.trim() : null;
     const ehCodigoRevista = codProdLimpo ? /^\d{3,7}$/.test(codProdLimpo) : false;
 
     let produtoId = item.produto_id ?? null;
+    const existente = produtoId
+      ? await tx.produto.findFirst({ where: { id: produtoId, operacao_id: session.operacaoId } })
+      : null;
+    if (produtoId && !existente) produtoId = null;
 
-    if (produtoId) {
-      const existente = await tx.produto.findFirst({
-        where: { id: produtoId, operacao_id: session.operacaoId }
-      });
-      if (!existente) {
-        produtoId = null;
+    const precoVendaNovo =
+      item.preco_venda_centavos && item.preco_venda_centavos > 0
+        ? Math.round(item.preco_venda_centavos)
+        : custoRealUnitario && custoRealUnitario > 0 && pctMarca !== null && pctMarca > 0 && pctMarca < 95
+          ? Math.round(custoRealUnitario / (1 - pctMarca / 100))
+          : (custoRealUnitario ?? 0);
+
+    // Resolve o custo: real do documento > manual/real já gravado >
+    // estimativa pelo percentual da marca > desconhecido honesto.
+    let custoUnit: number | null;
+    let origemCusto: string;
+    if (custoRealUnitario !== null) {
+      custoUnit = custoRealUnitario;
+      origemCusto = 'INFORMADO';
+    } else if (existente && existente.custo_centavos !== null && ehCustoRealOuManual(existente.proveniencia_custo)) {
+      custoUnit = existente.custo_centavos;
+      origemCusto = existente.proveniencia_custo;
+    } else {
+      const estimativa = estimarCusto(existente?.preco_venda_centavos ?? precoVendaNovo, marca);
+      if (estimativa) {
+        custoUnit = estimativa.custo_centavos;
+        origemCusto = estimativa.proveniencia_custo;
+        itensCustoEstimado += 1;
       } else {
-        await tx.produto.update({
-          where: { id: existente.id },
-          data: {
-            custo_centavos: custoUnit,
-            proveniencia_custo: 'INFORMADO',
-            ...(eanLimpo && !existente.codigo_barras ? { codigo_barras: eanLimpo } : {}),
-            ...(ehCodigoRevista && !existente.codigo_revista ? { codigo_revista: codProdLimpo } : {})
-          }
-        });
+        custoUnit = null;
+        origemCusto = 'DESCONHECIDO';
+        itensSemCusto += 1;
       }
+    }
+
+    if (existente && produtoId) {
+      await tx.produto.update({
+        where: { id: existente.id },
+        data: {
+          ...(custoRealUnitario !== null || !ehCustoRealOuManual(existente.proveniencia_custo)
+            ? { custo_centavos: custoUnit, proveniencia_custo: origemCusto }
+            : {}),
+          ...(eanLimpo && !existente.codigo_barras ? { codigo_barras: eanLimpo } : {}),
+          ...(ehCodigoRevista && !existente.codigo_revista ? { codigo_revista: codProdLimpo } : {})
+        }
+      });
     }
 
     if (!produtoId) {
@@ -323,11 +408,6 @@ try {
         produtoId = jaCriadoNoLote;
       } else {
         produtoId = gerarUuidV7();
-        const precoVenda =
-          item.preco_venda_centavos && item.preco_venda_centavos > 0
-            ? Math.round(item.preco_venda_centavos)
-            : Math.max(custoUnit, Math.round(custoUnit / fatorMarca));
-
         await tx.produto.create({
           data: {
             id: produtoId,
@@ -336,9 +416,9 @@ try {
             nome: item.descricao.trim().slice(0, 180) || 'Produto da NF-e',
             codigo_barras: eanLimpo,
             codigo_revista: ehCodigoRevista ? codProdLimpo : null,
-            preco_venda_centavos: precoVenda,
+            preco_venda_centavos: precoVendaNovo,
             custo_centavos: custoUnit,
-            proveniencia_custo: 'INFORMADO'
+            proveniencia_custo: origemCusto
           }
         });
         criadosNoLote.set(chaveLote, produtoId);
@@ -361,7 +441,7 @@ try {
             tipo: 'EAN',
             valor: eanLimpo,
             chave_unica: chaveUnicaEan,
-            fonte: 'NFE'
+            fonte: doc.fonteCodigo
           }
         });
         codigosAprendidos += 1;
@@ -388,7 +468,7 @@ try {
             tipo: tipoCod,
             valor: valorCod,
             chave_unica: null,
-            fonte: 'NFE'
+            fonte: doc.fonteCodigo
           }
         });
         codigosAprendidos += 1;
@@ -440,7 +520,7 @@ try {
           encomenda_id: ic.encomenda_id,
           item_conta_id: ic.id,
           custo_unitario_centavos: custoUnit,
-          origem_custo: 'INFORMADO'
+          origem_custo: origemCusto
         }
       });
 
@@ -450,7 +530,7 @@ try {
           where: { id: ic.id },
           data: {
             custo_unitario_centavos: custoUnit,
-            origem_custo: 'INFORMADO'
+            origem_custo: origemCusto
           }
         });
       }
@@ -469,7 +549,7 @@ try {
           destinacao: 'PRONTA_ENTREGA',
           quantidade: restante,
           custo_unitario_centavos: custoUnit,
-          origem_custo: 'INFORMADO'
+          origem_custo: origemCusto
         }
       });
     }
@@ -482,7 +562,7 @@ try {
   // Issue #31: documento da marca dispensa conferência de caixa — a compra
   // entra recebida, com estoque e reserva imediatos. Divergência é exceção
   // registrada depois (POST /api/compras-marca/:id/divergencia).
-  const recebimento = await receberCompraPorDocumento(tx, session, compraId, 'NFE');
+  const recebimento = await receberCompraPorDocumento(tx, session, compraId, doc.origemRecebimento);
 
   // Cria boletos sugeridos a partir das duplicatas da NF-e
   let boletosCriados = 0;
@@ -495,7 +575,7 @@ try {
           operacao_id: session.operacaoId,
           marca_id: marca.id,
           compra_id: compraId,
-          descricao: `${marca.nome} · ${numeroPedido || 'NF-e'}${body.duplicatas.length > 1 ? ` (${dup.numero})` : ''}`,
+          descricao: `${marca.nome} · ${numeroPedido || doc.rotuloDocumento}${body.duplicatas.length > 1 ? ` (${dup.numero})` : ''}`,
           valor_centavos: Math.round(dup.valor_centavos),
           vencimento: new Date(`${dup.vencimento.slice(0, 10)}T12:00:00.000Z`),
           status: 'ABERTO'
@@ -513,7 +593,15 @@ try {
     itens_vinculados_clientes: itensVinculadosClientes,
     boletos_criados: boletosCriados,
     itens_recebidos: recebimento.itensRecebidos,
-    status_compra: 'CONFERIDA'
+    status_compra: 'CONFERIDA',
+    itens_custo_estimado: itensCustoEstimado,
+    itens_sem_custo: itensSemCusto,
+    aviso_custo:
+      itensSemCusto > 0
+        ? `Item(ns) sem custo real no documento ficaram com custo desconhecido: ${avisoSemCusto({ marca, precoCentavos: percentualEfetivoMarca(marca) === null ? 1 : 0 })}`
+        : itensCustoEstimado > 0
+          ? 'Item(ns) sem custo real no documento entraram com custo estimado pelo percentual da marca.'
+          : null
   };
 
   await tx.registroAuditoria.create({
@@ -522,8 +610,8 @@ try {
       operacao_id: session.operacaoId,
       operador_id: session.operadorId,
       operador_nome: session.operadorNome,
-      acao: 'IMPORTACAO_NFE',
-      detalhes: `NF-e ${numeroPedido || chaveLimpa.slice(-8)} (${marca.nome}): ${body.itens.length} item(ns), ${produtosCriados} novo(s), ${codigosAprendidos} código(s) aprendido(s), ${boletosCriados} boleto(s).`
+      acao: doc.acaoAuditoria,
+      detalhes: `${doc.rotuloDocumento} ${numeroPedido ?? ''} (${marca.nome}): ${body.itens.length} item(ns), ${produtosCriados} novo(s), ${codigosAprendidos} código(s) aprendido(s), ${boletosCriados} boleto(s).`
     }
   });
 
@@ -563,4 +651,369 @@ try {
 }
 
 return reply.status(201).send(resultado);
+}
+
+
+export async function confirmarImportacaoNfe(
+  fastify: FastifyInstance,
+  request: FastifyRequest<{ Body: ConfirmarNfeBody }>,
+  reply: FastifyReply
+) {
+  const chaveLimpa = (request.body?.chave_acesso ?? '').replace(/\D/g, '');
+  if (chaveLimpa.length !== 44) {
+    return reply
+      .status(400)
+      .type('application/problem+json')
+      .send(createProblemDetails(400, 'CHAVE_INVALIDA', 'Chave da NF-e inválida', 'A chave de acesso deve ter 44 dígitos.'));
+  }
+  return confirmarDocumentoCompra(fastify, request, reply, {
+    chaveIdemp: `nfe:${chaveLimpa}`,
+    numeroPedido: request.body.numero_nota ? `NF ${request.body.numero_nota}` : null,
+    obsDocumento: `Importada via NF-e (chave ...${chaveLimpa.slice(-8)})`,
+    origemRecebimento: 'NFE',
+    fonteCodigo: 'NFE',
+    acaoAuditoria: 'IMPORTACAO_NFE',
+    rotuloDocumento: 'NF-e',
+    recursoIdemp: 'nfe_importacao'
+  });
+}
+
+export interface ConfirmarExtratoBody extends Omit<ConfirmarNfeBody, 'chave_acesso'> {
+  numero_pedido: string;
+  ciclo?: string | null;
+}
+
+export async function confirmarImportacaoExtrato(
+  fastify: FastifyInstance,
+  request: FastifyRequest<{ Body: ConfirmarExtratoBody }>,
+  reply: FastifyReply
+) {
+  const numeroPedido = (request.body?.numero_pedido ?? '').replace(/\D/g, '');
+  if (!numeroPedido) {
+    return reply
+      .status(400)
+      .type('application/problem+json')
+      .send(createProblemDetails(400, 'PEDIDO_INVALIDO', 'Número do pedido inválido', 'O extrato precisa do número do pedido.'));
+  }
+  const adaptado = {
+    ...request,
+    body: { ...request.body, chave_acesso: '', numero_nota: null }
+  } as FastifyRequest<{ Body: ConfirmarNfeBody }>;
+  return confirmarDocumentoCompra(fastify, adaptado, reply, {
+    chaveIdemp: `extrato-boticario:${numeroPedido}`,
+    numeroPedido: `Pedido ${numeroPedido}`,
+    obsDocumento: `Importada via extrato de pedido${request.body.ciclo ? ` (ciclo ${request.body.ciclo})` : ''}`,
+    origemRecebimento: 'EXTRATO_BOTICARIO',
+    fonteCodigo: 'EXTRATO',
+    acaoAuditoria: 'IMPORTACAO_EXTRATO',
+    rotuloDocumento: 'Extrato',
+    recursoIdemp: 'extrato_importacao'
+  });
+}
+
+
+export interface PreviaExtratoBody {
+  texto_pdf?: string;
+}
+
+/** Prévia do extrato de pedido (issue #28): parse em memória, idempotência
+ * pelo número do pedido, casamento pelo código da revista e parcelas. */
+async function montarPreviaExtrato(request: FastifyRequest<{ Body: PreviaExtratoBody }>) {
+  const session = request.session!;
+  const db = request.tenantPrisma!;
+  const textoPdf = request.body?.texto_pdf;
+  if (!textoPdf || typeof textoPdf !== 'string') {
+    throw new DomainError(
+      createProblemDetails(400, 'ARQUIVO_OBRIGATORIO', 'Extrato não enviado', 'Selecione o PDF do extrato de pedido.')
+    );
+  }
+  if (Buffer.byteLength(textoPdf, 'utf8') > MAX_XML_BYTES) {
+    throw new DomainError(
+      createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.')
+    );
+  }
+
+  const extrato = parsearTextoExtratoBoticario(textoPdf);
+  const jaImportado = await db.registroIdempotencia.findUnique({
+    where: {
+      operacao_id_chave: {
+        operacao_id: session.operacaoId,
+        chave: `extrato-boticario:${extrato.numero_pedido}`
+      }
+    }
+  });
+  let compraExistenteId: string | null = null;
+  if (jaImportado) {
+    try {
+      compraExistenteId = JSON.parse(jaImportado.resposta_json)?.compra_id ?? null;
+    } catch {
+      compraExistenteId = null;
+    }
+  }
+
+  const [marcas, produtos, itensAguardando] = await Promise.all([
+    db.marca.findMany({ orderBy: { nome: 'asc' } }),
+    db.produto.findMany({ include: { codigos: true }, orderBy: { nome: 'asc' } }),
+    db.itemConta.findMany({
+      where: { status_entrega: 'AGUARDANDO_FABRICA' },
+      select: { produto_id: true, quantidade: true }
+    })
+  ]);
+  const encomendasPorProduto = new Map<string, number>();
+  for (const it of itensAguardando) {
+    encomendasPorProduto.set(it.produto_id, (encomendasPorProduto.get(it.produto_id) ?? 0) + it.quantidade);
+  }
+
+  const marcasGrupo = ['o boticario', 'eudora', 'quem disse', 'o.u.i', 'oui'];
+  const marcaSugerida =
+    marcas.find((m) => marcasGrupo.some((g) => normalizarTexto(m.nome).includes(g))) ?? null;
+
+  // Issue #44: o nome abreviado do extrato ("CJ SCH INSTANC...") não pode
+  // virar nome de produto. Casa pelo código da revista com o catálogo de
+  // referência das marcas do grupo e usa o nome completo; sem casamento,
+  // nome limpo e sinalizado para a revendedora conferir/editar na prévia.
+  const codigosRevista = [
+    ...new Set(extrato.itens_detalhe.map((i) => i.codigo_revista).filter((c): c is string => Boolean(c)))
+  ];
+  const referencias =
+    codigosRevista.length > 0
+      ? await db.produtoReferencia.findMany({
+          where: { codigo_revista: { in: codigosRevista } },
+          orderBy: { atualizado_em: 'desc' }
+        })
+      : [];
+  const chavesGrupo = new Set([
+    'o boticario',
+    'eudora',
+    'quem disse, berenice?',
+    'quem disse berenice',
+    'o.u.i',
+    'oui',
+    ...(marcaSugerida ? [normalizarTexto(marcaSugerida.nome)] : [])
+  ]);
+  const nomeCatalogoPorCodigo = new Map<string, string>();
+  for (const codigo of codigosRevista) {
+    const candidatas = referencias.filter(
+      (r) => r.codigo_revista === codigo && chavesGrupo.has(normalizarTexto(r.marca_chave))
+    );
+    const escolhida = escolherReferenciaCatalogo(candidatas, {
+      marcaChavePreferida: marcaSugerida ? normalizarTexto(marcaSugerida.nome) : null,
+      ciclo: extrato.ciclo
+    });
+    if (escolhida) {
+      nomeCatalogoPorCodigo.set(
+        codigo,
+        escolhida.variante ? `${escolhida.nome} ${escolhida.variante}` : escolhida.nome
+      );
+    }
+  }
+
+  const itens = extrato.itens_detalhe.map((item) => {
+    const sugestao = sugerirCasamentoItemNfe(
+      { ean: null, codigo_produto: item.codigo_revista ?? '', descricao: item.descricao },
+      produtos
+    );
+    const produtoSugerido = sugestao ? produtos.find((prod) => prod.id === sugestao.produto_id) : null;
+    const nomeCatalogo = item.codigo_revista ? (nomeCatalogoPorCodigo.get(item.codigo_revista) ?? null) : null;
+    const nomeProdutoCadastrado =
+      sugestao?.motivo === 'CODIGO_PRODUTO' && produtoSugerido
+        ? produtoSugerido.variante
+          ? `${produtoSugerido.nome} ${produtoSugerido.variante}`
+          : produtoSugerido.nome
+        : null;
+    const nomeExibicao = nomeProdutoCadastrado ?? nomeCatalogo ?? limparNomeAbreviadoDocumento(item.descricao);
+    return {
+      ...item,
+      codigo_produto: item.codigo_revista,
+      ean: null,
+      descricao_original: item.descricao,
+      nome_exibicao: nomeExibicao,
+      nome_catalogo: nomeCatalogo,
+      origem_nome: (nomeProdutoCadastrado
+        ? 'PRODUTO_CADASTRADO'
+        : nomeCatalogo
+          ? 'CATALOGO'
+          : 'EXTRATO_ABREVIADO') as 'PRODUTO_CADASTRADO' | 'CATALOGO' | 'EXTRATO_ABREVIADO',
+      nome_abreviado_sem_casamento: !nomeProdutoCadastrado && !nomeCatalogo,
+      sugestao_produto_id: sugestao?.produto_id ?? null,
+      sugestao_confianca: sugestao?.confianca ?? null,
+      sugestao_motivo: sugestao?.motivo ?? null,
+      preco_venda_sugerido_centavos:
+        produtoSugerido?.preco_venda_centavos ?? item.preco_revenda_centavos ?? item.custo_real_unitario_centavos,
+      ...(() => {
+        const precoBase = produtoSugerido?.preco_venda_centavos ?? item.preco_revenda_centavos ?? 0;
+        const estimativa =
+          item.brinde || item.custo_real_unitario_centavos > 0 ? null : estimarCusto(precoBase, marcaSugerida);
+        return {
+          custo_estimado_centavos: estimativa?.custo_centavos ?? null,
+          custo_estimado_percentual: estimativa?.percentual ?? null,
+          aviso_custo:
+            item.brinde || item.custo_real_unitario_centavos > 0
+              ? null
+              : estimativa
+                ? `Sem custo real no documento: custo estimado pela sua comissão de ${String(estimativa.percentual).replace('.', ',')}% sobre o preço de revenda.`
+                : avisoSemCusto({ marca: marcaSugerida, precoCentavos: precoBase })
+        };
+      })(),
+      encomendas_aguardando: sugestao ? (encomendasPorProduto.get(sugestao.produto_id) ?? 0) : 0
+    };
+  });
+
+  return {
+    origem: 'EXTRATO_BOTICARIO' as const,
+    ja_importada: Boolean(jaImportado),
+    compra_existente_id: compraExistenteId,
+    extrato: {
+      numero_pedido: extrato.numero_pedido,
+      data_pedido: extrato.data,
+      ciclo: extrato.ciclo,
+      total_produtos_centavos: extrato.total_produtos_centavos,
+      valor_total_centavos: extrato.valor_total_centavos,
+      lucro_sugerido_centavos: extrato.lucro_sugerido_centavos,
+      duplicatas: extrato.parcelas
+    },
+    marca_sugerida_id: marcaSugerida?.id ?? null,
+    marcas: marcas.map((m) => ({ id: m.id, nome: m.nome, percentual_padrao: m.percentual_padrao })),
+    produtos: produtos.map((prod) => ({
+      id: prod.id,
+      nome: prod.nome,
+      variante: prod.variante,
+      marca_id: prod.marca_id,
+      codigo_barras: prod.codigo_barras,
+      codigo_revista: prod.codigo_revista,
+      preco_venda_centavos: prod.preco_venda_centavos,
+      encomendas_aguardando: encomendasPorProduto.get(prod.id) ?? 0
+    })),
+    itens
+  };
+}
+
+export async function previaImportacaoExtrato(
+  request: FastifyRequest<{ Body: PreviaExtratoBody }>,
+  reply: FastifyReply
+) {
+  return reply.send(await montarPreviaExtrato(request));
+}
+
+/**
+ * Importação única "Importar documento da compra" (issue #40): a revendedora
+ * escolhe um arquivo e o sistema detecta se é NF-e em XML, DANFE em PDF ou
+ * extrato de pedido em PDF, devolvendo a mesma prévia editável. As rotas
+ * antigas (/nfe, /extrato) seguem existindo por compatibilidade, mas a tela
+ * usa só esta.
+ */
+export interface PreviaDocumentoCompraBody {
+  xml?: string;
+  texto_pdf?: string;
+}
+
+const ROTULO_DOCUMENTO: Record<OrigemDocumentoCompra, string> = {
+  NFE_XML: 'NF-e (XML)',
+  DANFE_PDF: 'NF-e (DANFE em PDF)',
+  EXTRATO_BOTICARIO: 'Extrato de pedido (PDF)'
+};
+
+export async function previaImportacaoDocumentoCompra(
+  request: FastifyRequest<{ Body: PreviaDocumentoCompraBody }>,
+  reply: FastifyReply
+) {
+  const xml = typeof request.body?.xml === 'string' ? request.body.xml : undefined;
+  const textoPdf = typeof request.body?.texto_pdf === 'string' ? request.body.texto_pdf : undefined;
+  const tipo = detectarTipoDocumentoCompra({ xml, textoPdf });
+  if (!tipo) {
+    throw new DomainError(
+      createProblemDetails(
+        400,
+        'DOCUMENTO_NAO_RECONHECIDO',
+        'Documento não reconhecido',
+        'Não reconhecemos este arquivo como documento da compra. Envie a NF-e em XML, o DANFE em PDF ou o extrato de pedido em PDF, do jeito que a marca libera no portal.'
+      )
+    );
+  }
+
+  if (tipo === 'EXTRATO_BOTICARIO') {
+    const previa = await montarPreviaExtrato(request as FastifyRequest<{ Body: PreviaExtratoBody }>);
+    return reply.send({
+      tipo_documento: tipo,
+      rotulo_documento: ROTULO_DOCUMENTO[tipo],
+      ja_importada: previa.ja_importada,
+      compra_existente_id: previa.compra_existente_id,
+      documento: {
+        numero_pedido: previa.extrato.numero_pedido,
+        chave_acesso: null,
+        numero_nota: null,
+        ciclo: previa.extrato.ciclo,
+        data: previa.extrato.data_pedido,
+        emitente_nome: 'Grupo Boticário',
+        total_produtos_centavos: previa.extrato.total_produtos_centavos,
+        valor_total_centavos: previa.extrato.valor_total_centavos,
+        lucro_sugerido_centavos: previa.extrato.lucro_sugerido_centavos,
+        frete_centavos: null,
+        desconto_centavos: null,
+        duplicatas: previa.extrato.duplicatas
+      },
+      marca_sugerida_id: previa.marca_sugerida_id,
+      marcas: previa.marcas,
+      produtos: previa.produtos,
+      itens: previa.itens
+    });
+  }
+
+  const previa = await montarPreviaNfe(request as FastifyRequest<{ Body: PreviaNfeBody }>);
+  return reply.send({
+    tipo_documento: tipo,
+    rotulo_documento: ROTULO_DOCUMENTO[tipo],
+    ja_importada: previa.ja_importada,
+    compra_existente_id: previa.compra_existente_id,
+    documento: {
+      numero_pedido: null,
+      chave_acesso: previa.nota.chave_acesso,
+      numero_nota: previa.nota.numero,
+      ciclo: null,
+      data: previa.nota.data_emissao,
+      emitente_nome: previa.nota.emitente_fantasia ?? previa.nota.emitente_nome,
+      total_produtos_centavos: previa.nota.total_produtos_centavos,
+      valor_total_centavos: previa.nota.valor_total_nota_centavos,
+      lucro_sugerido_centavos: null,
+      frete_centavos: previa.nota.frete_centavos,
+      desconto_centavos: previa.nota.desconto_centavos,
+      duplicatas: previa.nota.duplicatas
+    },
+    marca_sugerida_id: previa.marca_sugerida_id,
+    marcas: previa.marcas,
+    produtos: previa.produtos,
+    itens: previa.itens
+  });
+}
+
+export interface ConfirmarDocumentoCompraBody extends Omit<ConfirmarNfeBody, 'chave_acesso'> {
+  tipo_documento: OrigemDocumentoCompra;
+  chave_acesso?: string;
+  numero_pedido?: string;
+  ciclo?: string | null;
+}
+
+export async function confirmarImportacaoDocumentoCompra(
+  fastify: FastifyInstance,
+  request: FastifyRequest<{ Body: ConfirmarDocumentoCompraBody }>,
+  reply: FastifyReply
+) {
+  if (request.body?.tipo_documento === 'EXTRATO_BOTICARIO') {
+    return confirmarImportacaoExtrato(
+      fastify,
+      request as FastifyRequest<{ Body: ConfirmarExtratoBody }>,
+      reply
+    );
+  }
+  if (request.body?.tipo_documento === 'NFE_XML' || request.body?.tipo_documento === 'DANFE_PDF') {
+    return confirmarImportacaoNfe(fastify, request as FastifyRequest<{ Body: ConfirmarNfeBody }>, reply);
+  }
+  throw new DomainError(
+    createProblemDetails(
+      400,
+      'DOCUMENTO_NAO_RECONHECIDO',
+      'Documento não reconhecido',
+      'Importe o documento de novo para o sistema reconhecer o tipo antes de confirmar.'
+    )
+  );
 }

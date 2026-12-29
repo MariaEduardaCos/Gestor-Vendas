@@ -39,6 +39,92 @@ export interface DocumentoCompra {
   valor_total_centavos: number;
 }
 
+/**
+ * Detecta o tipo do documento da compra pelo conteúdo do arquivo (issue #40):
+ * a revendedora escolhe um único arquivo e o sistema descobre se é NF-e em
+ * XML, DANFE em PDF ou extrato de pedido em PDF. Retorna null quando não
+ * reconhece — nesse caso nada é lançado e a tela explica o que aceita.
+ */
+export function detectarTipoDocumentoCompra(entrada: {
+  xml?: string | null;
+  textoPdf?: string | null;
+}): OrigemDocumentoCompra | null {
+  const xml = entrada.xml?.trim();
+  if (xml) {
+    return /<infNFe[\s>]|<nfeProc[\s>]|<NFe[\s>]/.test(xml) ? 'NFE_XML' : null;
+  }
+  const texto = entrada.textoPdf ?? '';
+  if (!texto.trim()) return null;
+  if (/EXTRATO\s+DE\s+PEDIDO/i.test(texto)) return 'EXTRATO_BOTICARIO';
+  const temChave44 = /(?:\d{4}[\s.-]?){10}\d{4}/.test(texto);
+  if (temChave44 || /\bDANFE\b/i.test(texto)) return 'DANFE_PDF';
+  return null;
+}
+
+const PALAVRAS_MENORES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'para', 'com', 'em', 'a', 'o']);
+
+/**
+ * Nome limpo a partir da descrição abreviada do extrato (issue #44), usado só
+ * quando o código da revista não casa com o catálogo: tira o "grito" em caixa
+ * alta e espaços extras, preservando volumes (3x7ml, 400ml) e barras. Não
+ * inventa expansão de abreviatura — a prévia sinaliza e deixa editar.
+ */
+export function limparNomeAbreviadoDocumento(descricao: string): string {
+  const palavras = (descricao ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  return palavras
+    .map((palavra, indice) => {
+      // Volume/medida (400ML, 3X7ML, 75G): mantém número e unidade em minúsculas.
+      if (/^\d/.test(palavra)) return palavra.toLowerCase().replace(/(\d)x(\d)/g, '$1x$2');
+      return palavra
+        .split('/')
+        .map((parte) => {
+          if (!parte) return parte;
+          const minuscula = parte.toLowerCase();
+          if (indice > 0 && PALAVRAS_MENORES.has(minuscula)) return minuscula;
+          return minuscula.charAt(0).toUpperCase() + minuscula.slice(1);
+        })
+        .join('/');
+    })
+    .join(' ');
+}
+
+export interface ReferenciaCatalogoCandidata {
+  id: string;
+  marca_chave: string;
+  nome: string;
+  variante: string | null;
+  origem: string;
+  ciclo: string;
+}
+
+/**
+ * Escolhe a referência do catálogo para um código da revista do extrato
+ * (issue #44). O mesmo código pode existir em mais de uma marca do grupo:
+ * prefere a marca sugerida do pedido, depois o ciclo do extrato e a carga
+ * oficial. Se restarem nomes completos diferentes sem critério que desempate,
+ * retorna null (ambíguo) para a prévia sinalizar em vez de chutar um nome.
+ */
+export function escolherReferenciaCatalogo<T extends ReferenciaCatalogoCandidata>(
+  candidatas: T[],
+  preferencias: { marcaChavePreferida: string | null; ciclo: string | null }
+): T | null {
+  if (candidatas.length === 0) return null;
+  let pool = candidatas;
+  if (preferencias.marcaChavePreferida) {
+    const daMarca = pool.filter((c) => c.marca_chave === preferencias.marcaChavePreferida);
+    if (daMarca.length > 0) pool = daMarca;
+  }
+  if (preferencias.ciclo) {
+    const doCiclo = pool.filter((c) => c.ciclo === preferencias.ciclo);
+    if (doCiclo.length > 0) pool = doCiclo;
+  }
+  const oficiais = pool.filter((c) => c.origem === 'OFICIAL');
+  if (oficiais.length > 0) pool = oficiais;
+  const nomes = new Set(pool.map((c) => `${c.nome.trim().toLowerCase()}|${(c.variante ?? '').trim().toLowerCase()}`));
+  if (nomes.size > 1) return null;
+  return pool[0];
+}
+
 /** Adaptador NF-e/DANFE → documento normalizado, sem alterar valores. */
 export function documentoCompraDeNotaFiscal(
   nota: NotaFiscalParseada,
@@ -58,7 +144,8 @@ export function documentoCompraDeNotaFiscal(
       quantidade: item.quantidade,
       custo_real_unitario_centavos: item.custo_real_unitario_centavos,
       preco_revenda_centavos: null,
-      brinde: item.custo_real_unitario_centavos === 0
+      // NF-e/DANFE sem custo real não é brinde: estima pelo percentual ou avisa.
+      brinde: false
     })),
     parcelas: nota.duplicatas.map((d) => ({ numero: d.numero, vencimento: d.vencimento, valor_centavos: d.valor_centavos })),
     total_produtos_centavos: nota.total_produtos_centavos,

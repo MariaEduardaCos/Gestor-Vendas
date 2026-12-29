@@ -78,10 +78,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           executar: () => acoes.novaEncomenda()
         },
         {
-          id: 'importar-nfe',
-          rotulo: 'Importar NF-e da marca (PDF ou XML)',
+          id: 'importar-documento',
+          rotulo: 'Importar documento da compra (NF-e, DANFE ou extrato)',
           icone: FileCode2,
-          executar: () => navigate('/pedidos/importar-nfe')
+          executar: () => navigate('/pedidos/importar-documento')
         },
         {
           id: 'conferir-caixa',
