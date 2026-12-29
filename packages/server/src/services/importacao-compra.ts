@@ -1,13 +1,19 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   createProblemDetails,
+  detectarTipoDocumentoCompra,
   documentoCompraDeNotaFiscal,
+  DomainError,
+  escolherReferenciaCatalogo,
   gerarUuidV7,
+  limparNomeAbreviadoDocumento,
+  normalizarTexto,
   parsearTextoDanfePdf,
   parsearTextoExtratoBoticario,
   parsearXmlNfe,
   sugerirCasamentoItemNfe,
-  sugerirMarcaPorEmitente
+  sugerirMarcaPorEmitente,
+  type OrigemDocumentoCompra
 } from '@consultorasync/core';
 import { recalcularStatusEncomendas } from './encomenda-status.js';
 import { receberCompraPorDocumento } from './recebimento-compra.js';
@@ -54,35 +60,28 @@ const MAX_XML_BYTES = 2 * 1024 * 1024; // 2 MB
  * custo real, códigos aprendidos, vínculo com encomendas e boletos.
  * O extrato de pedido (#28) entrará como segundo adaptador deste serviço.
  */
-export async function previaImportacaoNfe(
-  request: FastifyRequest<{ Body: PreviaNfeBody }>,
-  reply: FastifyReply
-) {
+async function montarPreviaNfe(request: FastifyRequest<{ Body: PreviaNfeBody }>) {
 const session = request.session!;
 const db = request.tenantPrisma!;
 const xml = request.body?.xml;
 const textoPdf = request.body?.texto_pdf;
 
 if ((!xml || typeof xml !== 'string') && (!textoPdf || typeof textoPdf !== 'string')) {
-  return reply
-    .status(400)
-    .type('application/problem+json')
-    .send(
-      createProblemDetails(
-        400,
-        'ARQUIVO_OBRIGATORIO',
-        'Nota fiscal não enviada',
-        'Selecione o arquivo PDF (DANFE) ou XML da NF-e.'
-      )
-    );
+  throw new DomainError(
+    createProblemDetails(
+      400,
+      'ARQUIVO_OBRIGATORIO',
+      'Nota fiscal não enviada',
+      'Selecione o arquivo PDF (DANFE) ou XML da NF-e.'
+    )
+  );
 }
 
 const bruto = xml ?? textoPdf ?? '';
 if (Buffer.byteLength(bruto, 'utf8') > MAX_XML_BYTES) {
-  return reply
-    .status(413)
-    .type('application/problem+json')
-    .send(createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.'));
+  throw new DomainError(
+    createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.')
+  );
 }
 
 // Parse puro em memória (nem XML nem texto do PDF são persistidos no servidor)
@@ -143,6 +142,11 @@ const itensComSugestao = nota.itens.map((item) => {
 
   return {
     ...item,
+    descricao_original: item.descricao,
+    nome_exibicao: item.descricao,
+    nome_catalogo: null,
+    origem_nome: 'DOCUMENTO' as const,
+    nome_abreviado_sem_casamento: false,
     sugestao_produto_id: sugestao?.produto_id ?? null,
     sugestao_confianca: sugestao?.confianca ?? null,
     sugestao_motivo: sugestao?.motivo ?? null,
@@ -151,7 +155,7 @@ const itensComSugestao = nota.itens.map((item) => {
   };
 });
 
-return reply.send({
+return {
   origem,
   ja_importada: Boolean(jaImportado),
   compra_existente_id: compraExistenteId,
@@ -186,7 +190,14 @@ return reply.send({
     encomendas_aguardando: encomendasPorProduto.get(p.id) ?? 0
   })),
   itens: itensComSugestao
-  });
+};
+}
+
+export async function previaImportacaoNfe(
+  request: FastifyRequest<{ Body: PreviaNfeBody }>,
+  reply: FastifyReply
+) {
+  return reply.send(await montarPreviaNfe(request));
 }
 
 interface DocumentoConfirmacao {
@@ -630,24 +641,19 @@ export interface PreviaExtratoBody {
 
 /** Prévia do extrato de pedido (issue #28): parse em memória, idempotência
  * pelo número do pedido, casamento pelo código da revista e parcelas. */
-export async function previaImportacaoExtrato(
-  request: FastifyRequest<{ Body: PreviaExtratoBody }>,
-  reply: FastifyReply
-) {
+async function montarPreviaExtrato(request: FastifyRequest<{ Body: PreviaExtratoBody }>) {
   const session = request.session!;
   const db = request.tenantPrisma!;
   const textoPdf = request.body?.texto_pdf;
   if (!textoPdf || typeof textoPdf !== 'string') {
-    return reply
-      .status(400)
-      .type('application/problem+json')
-      .send(createProblemDetails(400, 'ARQUIVO_OBRIGATORIO', 'Extrato não enviado', 'Selecione o PDF do extrato de pedido.'));
+    throw new DomainError(
+      createProblemDetails(400, 'ARQUIVO_OBRIGATORIO', 'Extrato não enviado', 'Selecione o PDF do extrato de pedido.')
+    );
   }
   if (Buffer.byteLength(textoPdf, 'utf8') > MAX_XML_BYTES) {
-    return reply
-      .status(413)
-      .type('application/problem+json')
-      .send(createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.'));
+    throw new DomainError(
+      createProblemDetails(413, 'ARQUIVO_MUITO_GRANDE', 'Arquivo muito grande', 'O arquivo excede o limite de 2 MB.')
+    );
   }
 
   const extrato = parsearTextoExtratoBoticario(textoPdf);
@@ -683,7 +689,47 @@ export async function previaImportacaoExtrato(
 
   const marcasGrupo = ['o boticario', 'eudora', 'quem disse', 'o.u.i', 'oui'];
   const marcaSugerida =
-    marcas.find((m) => marcasGrupo.some((g) => m.nome.toLowerCase().includes(g))) ?? null;
+    marcas.find((m) => marcasGrupo.some((g) => normalizarTexto(m.nome).includes(g))) ?? null;
+
+  // Issue #44: o nome abreviado do extrato ("CJ SCH INSTANC...") não pode
+  // virar nome de produto. Casa pelo código da revista com o catálogo de
+  // referência das marcas do grupo e usa o nome completo; sem casamento,
+  // nome limpo e sinalizado para a revendedora conferir/editar na prévia.
+  const codigosRevista = [
+    ...new Set(extrato.itens_detalhe.map((i) => i.codigo_revista).filter((c): c is string => Boolean(c)))
+  ];
+  const referencias =
+    codigosRevista.length > 0
+      ? await db.produtoReferencia.findMany({
+          where: { codigo_revista: { in: codigosRevista } },
+          orderBy: { atualizado_em: 'desc' }
+        })
+      : [];
+  const chavesGrupo = new Set([
+    'o boticario',
+    'eudora',
+    'quem disse, berenice?',
+    'quem disse berenice',
+    'o.u.i',
+    'oui',
+    ...(marcaSugerida ? [normalizarTexto(marcaSugerida.nome)] : [])
+  ]);
+  const nomeCatalogoPorCodigo = new Map<string, string>();
+  for (const codigo of codigosRevista) {
+    const candidatas = referencias.filter(
+      (r) => r.codigo_revista === codigo && chavesGrupo.has(normalizarTexto(r.marca_chave))
+    );
+    const escolhida = escolherReferenciaCatalogo(candidatas, {
+      marcaChavePreferida: marcaSugerida ? normalizarTexto(marcaSugerida.nome) : null,
+      ciclo: extrato.ciclo
+    });
+    if (escolhida) {
+      nomeCatalogoPorCodigo.set(
+        codigo,
+        escolhida.variante ? `${escolhida.nome} ${escolhida.variante}` : escolhida.nome
+      );
+    }
+  }
 
   const itens = extrato.itens_detalhe.map((item) => {
     const sugestao = sugerirCasamentoItemNfe(
@@ -691,10 +737,27 @@ export async function previaImportacaoExtrato(
       produtos
     );
     const produtoSugerido = sugestao ? produtos.find((prod) => prod.id === sugestao.produto_id) : null;
+    const nomeCatalogo = item.codigo_revista ? (nomeCatalogoPorCodigo.get(item.codigo_revista) ?? null) : null;
+    const nomeProdutoCadastrado =
+      sugestao?.motivo === 'CODIGO_PRODUTO' && produtoSugerido
+        ? produtoSugerido.variante
+          ? `${produtoSugerido.nome} ${produtoSugerido.variante}`
+          : produtoSugerido.nome
+        : null;
+    const nomeExibicao = nomeProdutoCadastrado ?? nomeCatalogo ?? limparNomeAbreviadoDocumento(item.descricao);
     return {
       ...item,
       codigo_produto: item.codigo_revista,
       ean: null,
+      descricao_original: item.descricao,
+      nome_exibicao: nomeExibicao,
+      nome_catalogo: nomeCatalogo,
+      origem_nome: (nomeProdutoCadastrado
+        ? 'PRODUTO_CADASTRADO'
+        : nomeCatalogo
+          ? 'CATALOGO'
+          : 'EXTRATO_ABREVIADO') as 'PRODUTO_CADASTRADO' | 'CATALOGO' | 'EXTRATO_ABREVIADO',
+      nome_abreviado_sem_casamento: !nomeProdutoCadastrado && !nomeCatalogo,
       sugestao_produto_id: sugestao?.produto_id ?? null,
       sugestao_confianca: sugestao?.confianca ?? null,
       sugestao_motivo: sugestao?.motivo ?? null,
@@ -704,8 +767,8 @@ export async function previaImportacaoExtrato(
     };
   });
 
-  return reply.send({
-    origem: 'EXTRATO_BOTICARIO',
+  return {
+    origem: 'EXTRATO_BOTICARIO' as const,
     ja_importada: Boolean(jaImportado),
     compra_existente_id: compraExistenteId,
     extrato: {
@@ -730,5 +793,135 @@ export async function previaImportacaoExtrato(
       encomendas_aguardando: encomendasPorProduto.get(prod.id) ?? 0
     })),
     itens
+  };
+}
+
+export async function previaImportacaoExtrato(
+  request: FastifyRequest<{ Body: PreviaExtratoBody }>,
+  reply: FastifyReply
+) {
+  return reply.send(await montarPreviaExtrato(request));
+}
+
+/**
+ * Importação única "Importar documento da compra" (issue #40): a revendedora
+ * escolhe um arquivo e o sistema detecta se é NF-e em XML, DANFE em PDF ou
+ * extrato de pedido em PDF, devolvendo a mesma prévia editável. As rotas
+ * antigas (/nfe, /extrato) seguem existindo por compatibilidade, mas a tela
+ * usa só esta.
+ */
+export interface PreviaDocumentoCompraBody {
+  xml?: string;
+  texto_pdf?: string;
+}
+
+const ROTULO_DOCUMENTO: Record<OrigemDocumentoCompra, string> = {
+  NFE_XML: 'NF-e (XML)',
+  DANFE_PDF: 'NF-e (DANFE em PDF)',
+  EXTRATO_BOTICARIO: 'Extrato de pedido (PDF)'
+};
+
+export async function previaImportacaoDocumentoCompra(
+  request: FastifyRequest<{ Body: PreviaDocumentoCompraBody }>,
+  reply: FastifyReply
+) {
+  const xml = typeof request.body?.xml === 'string' ? request.body.xml : undefined;
+  const textoPdf = typeof request.body?.texto_pdf === 'string' ? request.body.texto_pdf : undefined;
+  const tipo = detectarTipoDocumentoCompra({ xml, textoPdf });
+  if (!tipo) {
+    throw new DomainError(
+      createProblemDetails(
+        400,
+        'DOCUMENTO_NAO_RECONHECIDO',
+        'Documento não reconhecido',
+        'Não reconhecemos este arquivo como documento da compra. Envie a NF-e em XML, o DANFE em PDF ou o extrato de pedido em PDF, do jeito que a marca libera no portal.'
+      )
+    );
+  }
+
+  if (tipo === 'EXTRATO_BOTICARIO') {
+    const previa = await montarPreviaExtrato(request as FastifyRequest<{ Body: PreviaExtratoBody }>);
+    return reply.send({
+      tipo_documento: tipo,
+      rotulo_documento: ROTULO_DOCUMENTO[tipo],
+      ja_importada: previa.ja_importada,
+      compra_existente_id: previa.compra_existente_id,
+      documento: {
+        numero_pedido: previa.extrato.numero_pedido,
+        chave_acesso: null,
+        numero_nota: null,
+        ciclo: previa.extrato.ciclo,
+        data: previa.extrato.data_pedido,
+        emitente_nome: 'Grupo Boticário',
+        total_produtos_centavos: previa.extrato.total_produtos_centavos,
+        valor_total_centavos: previa.extrato.valor_total_centavos,
+        lucro_sugerido_centavos: previa.extrato.lucro_sugerido_centavos,
+        frete_centavos: null,
+        desconto_centavos: null,
+        duplicatas: previa.extrato.duplicatas
+      },
+      marca_sugerida_id: previa.marca_sugerida_id,
+      marcas: previa.marcas,
+      produtos: previa.produtos,
+      itens: previa.itens
+    });
+  }
+
+  const previa = await montarPreviaNfe(request as FastifyRequest<{ Body: PreviaNfeBody }>);
+  return reply.send({
+    tipo_documento: tipo,
+    rotulo_documento: ROTULO_DOCUMENTO[tipo],
+    ja_importada: previa.ja_importada,
+    compra_existente_id: previa.compra_existente_id,
+    documento: {
+      numero_pedido: null,
+      chave_acesso: previa.nota.chave_acesso,
+      numero_nota: previa.nota.numero,
+      ciclo: null,
+      data: previa.nota.data_emissao,
+      emitente_nome: previa.nota.emitente_fantasia ?? previa.nota.emitente_nome,
+      total_produtos_centavos: previa.nota.total_produtos_centavos,
+      valor_total_centavos: previa.nota.valor_total_nota_centavos,
+      lucro_sugerido_centavos: null,
+      frete_centavos: previa.nota.frete_centavos,
+      desconto_centavos: previa.nota.desconto_centavos,
+      duplicatas: previa.nota.duplicatas
+    },
+    marca_sugerida_id: previa.marca_sugerida_id,
+    marcas: previa.marcas,
+    produtos: previa.produtos,
+    itens: previa.itens
   });
+}
+
+export interface ConfirmarDocumentoCompraBody extends Omit<ConfirmarNfeBody, 'chave_acesso'> {
+  tipo_documento: OrigemDocumentoCompra;
+  chave_acesso?: string;
+  numero_pedido?: string;
+  ciclo?: string | null;
+}
+
+export async function confirmarImportacaoDocumentoCompra(
+  fastify: FastifyInstance,
+  request: FastifyRequest<{ Body: ConfirmarDocumentoCompraBody }>,
+  reply: FastifyReply
+) {
+  if (request.body?.tipo_documento === 'EXTRATO_BOTICARIO') {
+    return confirmarImportacaoExtrato(
+      fastify,
+      request as FastifyRequest<{ Body: ConfirmarExtratoBody }>,
+      reply
+    );
+  }
+  if (request.body?.tipo_documento === 'NFE_XML' || request.body?.tipo_documento === 'DANFE_PDF') {
+    return confirmarImportacaoNfe(fastify, request as FastifyRequest<{ Body: ConfirmarNfeBody }>, reply);
+  }
+  throw new DomainError(
+    createProblemDetails(
+      400,
+      'DOCUMENTO_NAO_RECONHECIDO',
+      'Documento não reconhecido',
+      'Importe o documento de novo para o sistema reconhecer o tipo antes de confirmar.'
+    )
+  );
 }
