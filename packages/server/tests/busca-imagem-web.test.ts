@@ -7,6 +7,7 @@ import {
   buscarImagensProduto,
   fonteOpenBeautyFacts,
   fonteOpenverse,
+  fonteFotoOficialPorCodigo,
   validarImagemConfirmada,
   type FonteImagemWeb
 } from '../src/services/busca-imagem-web.js';
@@ -120,6 +121,40 @@ describe('busca de imagem na web (Issue #30)', () => {
     expect(urls[1]).toContain('license_type=commercial');
     expect(agentes.every((a) => a?.startsWith('ConsultoraSync/'))).toBe(true);
     expect(urls.join(' ')).not.toMatch(/api_key|token|BRAVE/i);
+  });
+
+  it('foto oficial pelo código da revista: Natura e Grupo Boticário, só o que existe (#45)', async () => {
+    const existentes = new Set([
+      'https://production.na01.natura.com/dw/image/v2/BFKR_PRD/on/demandware.static/-/Sites-natura-br-storefront-catalog/default/Produtos/NATBRA-23037_1.jpg',
+      'https://cdn.gbmedia.com.br/images/f_auto,fl_progressive,q_auto:good/v1/imagens/products/B77147/Slide12.JPG?channel=vd'
+    ]);
+    const fetchFalso = (async (url: string) =>
+      existentes.has(String(url))
+        ? new Response(null, { status: 200, headers: { 'content-type': 'image/jpeg' } })
+        : new Response(null, { status: 502, headers: { 'content-type': 'text/html' } })) as typeof fetch;
+    const fonte = fonteFotoOficialPorCodigo(fetchFalso);
+
+    const natura = await fonte.buscar('Natura Tododia', { nome: 'Tododia Algodão', marcaNome: 'Natura', codigoRevista: '23037' });
+    expect(natura).toHaveLength(1);
+    expect(natura[0].url).toContain('NATBRA-23037_1.jpg');
+    expect(natura[0].fonte).toContain('Natura');
+
+    const botik = await fonte.buscar('O Boticário Botik', { nome: 'Tônico Botik', marcaNome: 'O Boticário', codigoRevista: '77147' });
+    expect(botik).toHaveLength(1);
+    expect(botik[0].url).toContain('B77147/Slide12.JPG');
+
+    // Sem código ou marca sem CDN oficial conhecido: vazio, sem erro.
+    expect(await fonte.buscar('X', { nome: 'X', marcaNome: 'Natura', codigoRevista: null })).toEqual([]);
+    expect(await fonte.buscar('X', { nome: 'X', marcaNome: 'Avon', codigoRevista: '12345' })).toEqual([]);
+  });
+
+  it('sem resultado e sem código da revista, o aviso orienta informar o código (#45)', async () => {
+    const r = await buscarImagensProduto('Produto Sem Codigo Teste', 'O Boticário', [
+      fonteFalsa('Foto oficial da marca', []),
+      fonteFalsa('Open Beauty Facts', [])
+    ]);
+    expect(r.candidatas).toEqual([]);
+    expect(r.aviso).toContain('código da revista');
   });
 
   it('valida foto confirmada: https e content-type de imagem', async () => {

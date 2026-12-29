@@ -132,7 +132,7 @@ export function ProdutoModal({
     setAvisoFoto(null);
     try {
       const marcaNome = marcas.find((m) => m.id === marcaId)?.nome ?? '';
-      const params = new URLSearchParams({ nome: nome.trim(), marca: marcaNome });
+      const params = new URLSearchParams({ nome: nome.trim(), marca: marcaNome, codigo_revista: codigoRevista.trim() });
       const res = await fetch(`/api/produtos/busca-imagem?${params.toString()}`, {
         headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
       });
@@ -201,6 +201,11 @@ export function ProdutoModal({
 
   const adicionarCodigo = async () => {
     if (!produtoParaEditar || !novoCodigo.trim()) return;
+    // EAN não se digita (#46): só entra por leitura, documento ou catálogo.
+    if (classificarCodigo(novoCodigo.trim()).tipo === 'BARRAS') {
+      setAvisoCodigo('Código de barras não se digita aqui: bipe a embalagem com a câmera para ele entrar lido.');
+      return;
+    }
     setMexendoCodigo(true);
     setAvisoCodigo(null);
     try {
@@ -455,20 +460,19 @@ export function ProdutoModal({
               <span className="text-[12px] text-ink-muted">Variantes não são agrupadas no estoque</span>
             </div>
 
-            <div>
-              <label className="block text-meta text-ink-secondary font-semibold mb-1">
-                Código de Barras (EAN / Opcional)
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="Ex: 7891234567890"
-                value={codigoBarras}
-                onChange={(e) => setCodigoBarras(e.target.value)}
-                className="w-full min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
-              />
-              <span className="text-[12px] text-ink-muted">O da embalagem, lido pela câmera</span>
-            </div>
+            {/* EAN não se digita (#46): só aparece, somente leitura, quando já veio
+                de leitura da câmera, documento ou catálogo. Sem EAN, sem campo. */}
+            {codigoBarras && (
+              <div>
+                <span className="block text-meta text-ink-secondary font-semibold mb-1">
+                  Código de Barras (EAN)
+                </span>
+                <p className="w-full min-h-touch-target px-3 flex items-center border border-border-hairline rounded-md bg-surface-base text-ink-primary text-body-md font-mono">
+                  {codigoBarras}
+                </p>
+                <span className="text-[12px] text-ink-muted">Lido da embalagem — não é editável aqui</span>
+              </div>
+            )}
 
             <div>
               <label htmlFor="codigo-revista" className="block text-meta text-ink-secondary font-semibold mb-1">
@@ -493,8 +497,8 @@ export function ProdutoModal({
               <div>
                 <span className="text-label-strong text-ink-primary font-bold">Códigos guardados deste produto</span>
                 <p className="text-meta text-ink-secondary">
-                  Todos os códigos que acham este produto ao bipar ou digitar. Guarde o da embalagem aqui
-                  mesmo que ele não esteja no catálogo da marca.
+                  Todos os códigos que acham este produto ao bipar ou digitar. O código de barras da
+                  embalagem entra bipando com a câmera — aqui só se digita código da revista ou interno.
                 </p>
               </div>
               {codigos.length === 0 ? (
@@ -527,7 +531,6 @@ export function ProdutoModal({
                   className="min-h-touch-target px-2 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md"
                 >
                   <option value="AUTO">Detectar sozinho</option>
-                  <option value="EAN">Embalagem (EAN)</option>
                   <option value="REVISTA">Revista</option>
                   <option value="SKU_MARCA">SKU da marca</option>
                   <option value="INTERNO">Interno</option>
@@ -536,7 +539,7 @@ export function ProdutoModal({
                   type="text"
                   value={novoCodigo}
                   onChange={(e) => setNovoCodigo(e.target.value)}
-                  placeholder="Digite o código da embalagem"
+                  placeholder="Digite o código da revista ou interno"
                   aria-label="Código novo do produto"
                   className="flex-1 min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
                 />

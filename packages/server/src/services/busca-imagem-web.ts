@@ -5,12 +5,17 @@ import { imagemSegura } from './consulta-online.js';
  *
  * Fontes gratuitas, sem chave e sem cartão (decisão da Maria em 29/12/2026:
  * nada de custo; a Brave Search API foi descartada por exigir cartão):
- *   1. Open Beauty Facts — busca por nome; a mesma base aberta já usada na
- *      consulta por código de barras. Cobertura de cosméticos brasileiros é
- *      fraca, mas quando acha, é foto de produto de verdade.
- *   2. Openverse — imagens com licença aberta, acesso anônimo com limite
- *      baixo (~20/min, 200/dia). Complemento: foto genérica é comum, por
- *      isso a confirmação humana é obrigatória.
+ *   1. Foto oficial pelo código da revista (#45) — o CDN público da própria
+ *      marca, pelo número que a revendedora já digita: Natura
+ *      (`NATBRA-<código>_1.jpg`) e Grupo Boticário (gbmedia, o CDN da Minha
+ *      Loja Digital). Só entra candidata que responder imagem de verdade.
+ *      A base fechada de terceiros (ex.: Revendi/estoqueproprio) NÃO é usada.
+ *   2. Open Beauty Facts — busca por nome; cobertura de venda direta
+ *      brasileira é ~zero (reproduzido em 29/12/2026), mas quando acha, é
+ *      foto de produto de verdade.
+ *   3. Openverse — imagens com licença aberta, acesso anônimo com limite
+ *      baixo (429 frequente). Complemento: foto genérica é comum, por isso
+ *      a confirmação humana é obrigatória.
  *
  * Só nome + marca saem do servidor. Nada é aplicado sem confirmação humana.
  * Uma fonte fora do ar não derruba a outra; o aviso diz o que aconteceu.
@@ -32,9 +37,15 @@ export interface ResultadoBuscaImagem {
 }
 
 /** Uma fonte de candidatas: devolve o que achou; erro = fonte fora do ar/no limite. */
+export interface ContextoBuscaImagem {
+  nome: string;
+  marcaNome: string | null;
+  codigoRevista: string | null;
+}
+
 export interface FonteImagemWeb {
   nome: string;
-  buscar: (termo: string) => Promise<CandidataImagem[]>;
+  buscar: (termo: string, contexto?: ContextoBuscaImagem) => Promise<CandidataImagem[]>;
 }
 
 const AGENTE = 'ConsultoraSync/1.0 (busca de foto de produto pelo nome)';
@@ -104,9 +115,80 @@ export function fonteOpenverse(buscar: typeof fetch = fetch): FonteImagemWeb {
   };
 }
 
+
+const semAcento = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Marcas com foto oficial endereçável pelo código da revista no CDN público. */
+function urlsFotoOficial(marcaNome: string | null, codigo: string): { fonte: string; urls: string[] } | null {
+  const marca = semAcento(marcaNome ?? '');
+  if (marca.includes('natura')) {
+    return {
+      fonte: 'Loja oficial Natura (pelo código da revista)',
+      urls: [1, 2].map(
+        (n) =>
+          `https://production.na01.natura.com/dw/image/v2/BFKR_PRD/on/demandware.static/-/Sites-natura-br-storefront-catalog/default/Produtos/NATBRA-${codigo}_${n}.jpg`
+      )
+    };
+  }
+  if (/boticario|eudora|quem disse|berenice|o\.u\.i|oui paris/.test(marca)) {
+    return {
+      fonte: 'Loja oficial Grupo Boticário (pelo código da revista)',
+      // O gbmedia nomeia a foto principal Slide<N> sem número previsível
+      // (77147 = Slide12, 81480 = Slide1); só as que existem viram candidata.
+      urls: Array.from(
+        { length: 12 },
+        (_, i) =>
+          `https://cdn.gbmedia.com.br/images/f_auto,fl_progressive,q_auto:good/v1/imagens/products/B${codigo}/Slide${i + 1}.JPG?channel=vd`
+      )
+    };
+  }
+  return null;
+}
+
+/**
+ * Foto oficial pelo código da revista (#45): monta o endereço no CDN público
+ * da marca e só devolve o que responder imagem de verdade. Sem código, sem
+ * marca conhecida ou sem foto no CDN, devolve vazio (não é erro).
+ */
+export function fonteFotoOficialPorCodigo(buscar: typeof fetch = fetch): FonteImagemWeb {
+  return {
+    nome: 'Foto oficial da marca',
+    buscar: async (_termo, contexto) => {
+      const codigo = (contexto?.codigoRevista ?? '').replace(/\D/g, '');
+      if (!/^\d{4,6}$/.test(codigo)) return [];
+      const oficial = urlsFotoOficial(contexto?.marcaNome ?? null, codigo);
+      if (!oficial) return [];
+      const achadas = await Promise.all(
+        oficial.urls.map(async (url) => {
+          try {
+            const r = await buscar(url, {
+              headers: { 'User-Agent': AGENTE },
+              signal: AbortSignal.timeout(ESPERA_MS)
+            });
+            const tipo = r.headers.get('content-type') ?? '';
+            await r.body?.cancel().catch(() => undefined);
+            return r.ok && tipo.startsWith('image/') ? url : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      return achadas
+        .filter((url): url is string => Boolean(url))
+        .slice(0, 4)
+        .map((url) => ({
+          url,
+          miniatura_url: null,
+          titulo: `Foto oficial do código ${codigo}`,
+          fonte: oficial.fonte
+        }));
+    }
+  };
+}
+
 /** Sem configuração nenhuma: a busca está sempre disponível. */
 export function fontesPadrao(): FonteImagemWeb[] {
-  return [fonteOpenBeautyFacts(), fonteOpenverse()];
+  return [fonteFotoOficialPorCodigo(), fonteOpenBeautyFacts(), fonteOpenverse()];
 }
 
 const cache = new Map<string, { em: number; candidatas: CandidataImagem[]; aviso: string | null }>();
@@ -115,20 +197,22 @@ const VALIDADE_CACHE_MS = 24 * 3600 * 1000;
 export async function buscarImagensProduto(
   nome: string,
   marcaNome: string | null,
-  fontes: FonteImagemWeb[] = fontesPadrao()
+  fontes: FonteImagemWeb[] = fontesPadrao(),
+  codigoRevista: string | null = null
 ): Promise<ResultadoBuscaImagem> {
   const termo = [marcaNome, nome].filter(Boolean).join(' ').trim();
   if (!termo) {
     return { disponivel: false, candidatas: [], aviso: 'Informe o nome do produto para buscar a foto.', do_cache: false };
   }
 
-  const chaveCache = termo.toLowerCase();
+  const chaveCache = `${termo.toLowerCase()}|${(codigoRevista ?? '').replace(/\D/g, '')}`;
   const guardado = cache.get(chaveCache);
   if (guardado && Date.now() - guardado.em < VALIDADE_CACHE_MS) {
     return { disponivel: true, candidatas: guardado.candidatas, aviso: guardado.aviso, do_cache: true };
   }
 
-  const respostas = await Promise.allSettled(fontes.map((f) => f.buscar(termo)));
+  const contexto: ContextoBuscaImagem = { nome, marcaNome, codigoRevista };
+  const respostas = await Promise.allSettled(fontes.map((f) => f.buscar(termo, contexto)));
   const falharam = fontes.filter((_, i) => respostas[i].status === 'rejected').map((f) => f.nome);
 
   // Nenhuma fonte respondeu: não guarda em cache, para poder tentar de novo.
@@ -155,9 +239,12 @@ export async function buscarImagensProduto(
 
   const avisos = [
     candidatas.length === 0
-      ? 'Nenhuma foto encontrada para este produto nas fontes gratuitas. Confira o nome ou envie a foto do produto.'
+      ? codigoRevista?.trim()
+        ? 'Nenhuma foto encontrada para este produto. Confira o nome e o código da revista, ou envie a foto do produto.'
+        : 'Nenhuma foto encontrada pelo nome. Se o produto tem código da revista (Natura/Grupo Boticário), informe o código e busque de novo — a foto oficial vem por ele. Ou envie a foto do produto.'
       : null,
-    falharam.length
+    // Com foto oficial já achada, fonte complementar fora do ar não é aviso.
+    falharam.length && !candidatas.some((c) => c.fonte.includes('oficial'))
       ? `Uma fonte de foto (${falharam.join(', ')}) não respondeu agora; o resultado pode estar incompleto.`
       : null
   ].filter(Boolean);
@@ -177,7 +264,9 @@ export async function validarImagemConfirmada(
   const segura = imagemSegura(url);
   if (!segura) return { ok: false, motivo: 'O endereço da foto precisa ser https válido.' };
   try {
-    const r = await buscar(segura, { method: 'HEAD', signal: AbortSignal.timeout(ESPERA_MS), redirect: 'follow' });
+    // GET (não HEAD): o CDN gbmedia responde HEAD de forma inconsistente.
+    const r = await buscar(segura, { headers: { 'User-Agent': AGENTE }, signal: AbortSignal.timeout(ESPERA_MS), redirect: 'follow' });
+    await r.body?.cancel().catch(() => undefined);
     if (!r.ok) return { ok: false, motivo: 'A foto escolhida não abriu na origem. Escolha outra.' };
     const tipo = r.headers.get('content-type') ?? '';
     if (!tipo.startsWith('image/')) return { ok: false, motivo: 'O endereço escolhido não é uma imagem.' };

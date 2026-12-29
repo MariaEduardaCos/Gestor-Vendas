@@ -569,13 +569,13 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
-  // GET /api/produtos/busca-imagem?nome=&marca= - Candidatas de foto na web (issue #30).
+  // GET /api/produtos/busca-imagem?nome=&marca=&codigo_revista= - Candidatas de foto (issues #30/#45).
   // Nada é aplicado aqui: a revendedora confirma a foto na tela.
-  fastify.get<{ Querystring: { nome?: string; marca?: string } }>(
+  fastify.get<{ Querystring: { nome?: string; marca?: string; codigo_revista?: string } }>(
     '/api/produtos/busca-imagem',
     { preHandler: fastify.requireSession },
     async (request, reply) => {
-      const resultado = await buscarImagensProduto(request.query.nome ?? '', request.query.marca ?? null);
+      const resultado = await buscarImagensProduto(request.query.nome ?? '', request.query.marca ?? null, undefined, request.query.codigo_revista ?? null);
       return reply.status(200).send(resultado);
     }
   );

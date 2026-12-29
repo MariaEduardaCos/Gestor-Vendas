@@ -1,6 +1,6 @@
 # ADR 0002 — Fonte da busca de imagem do produto na web (#30)
 
-Data: 28/12/2026 · Revisada em 29/12/2026 · Status: aceita, sem configuração
+Data: 28/12/2026 · Revisada em 29/12/2026 (#45) · Status: aceita, sem configuração
 
 ## Contexto
 Produto fora do catálogo e sem código de barras conhecido fica sem foto.
@@ -18,11 +18,31 @@ Duas decisões da Maria orientam esta ADR:
 2. **Custo zero, sem cartão**: nenhuma fonte pode exigir pagamento ou
    cadastro de cartão.
 
+## Revisão 29/12/2026 — a busca pelo nome não funcionou (#45)
+Reproduzido ao vivo: Open Beauty Facts retorna `count: 0` e Openverse
+anônimo retorna 429 para produtos típicos de venda direta (Botik 77147,
+Tododia, Malbec, Floratta). Não era UI: cobertura + limite gratuito.
+O exemplo da Maria (lojamalena.estoqueproprio.com.br) mostra foto vinda de
+`s3.../revendi/products/...` — base de produtos compartilhada e fechada do
+Revendi/estoqueproprio. **Não copiamos nem scrapeamos essa base** (termos de
+terceiros); a foto lá já vem cadastrada na plataforma, não é busca web.
+
 ## Decisão
-Consultar, em paralelo, duas fontes gratuitas e sem chave, atrás da
-abstração `FonteImagemWeb` (`busca-imagem-web.ts`). Sem nenhuma
-configuração: a busca está sempre disponível. Só nome + marca do produto
-saem do servidor, com `User-Agent` identificando o app.
+Consultar, em paralelo, fontes gratuitas e sem chave, atrás da abstração
+`FonteImagemWeb` (`busca-imagem-web.ts`). Sem nenhuma configuração: a busca
+está sempre disponível. Só nome + marca + código da revista saem do
+servidor, com `User-Agent` identificando o app.
+
+0. **Foto oficial pelo código da revista** (principal desde #45) — CDN
+   público da própria marca, pelo número que a revendedora já digita:
+   Natura `production.na01.natura.com/.../Produtos/NATBRA-<código>_1.jpg`
+   (padrão verificado em 23037/2817) e Grupo Boticário
+   `cdn.gbmedia.com.br/.../products/B<código>/Slide<N>.JPG?channel=vd`
+   (CDN da Minha Loja Digital; N imprevisível — 77147=Slide12,
+   81480=Slide1 — e cobertura parcial: só vira candidata a URL que
+   responder imagem de verdade, com cache de 24h). As lojas oficiais
+   (boticario.com.br/belezanaweb) respondem 403 a robô: não contornamos.
+   Sem código da revista, o aviso orienta informá-lo ou enviar a foto.
 
 1. **Open Beauty Facts** (principal) — busca por nome em
    `world.openbeautyfacts.org/cgi/search.pl` (`search_terms`, `json=1`,
@@ -55,6 +75,9 @@ saem do servidor, com `User-Agent` identificando o app.
   de crédito mensal, e **exige cartão cadastrado** — fere a condição de não
   gastar dinheiro. Nenhuma chave é mais necessária.
 - Scraping de buscador (Google/Bing Images): viola termos, quebra sem aviso.
+- Copiar/scrapear a base do Revendi/estoqueproprio: base fechada de
+  terceiros, viola termos — é de lá que vem a foto da Loja Malena.
+- Contornar o 403 das lojas oficiais do Grupo Boticário: não.
 - Google Custom Search: exige conta/projeto e cota paga.
 - Aplicar a primeira imagem automaticamente: risco alto de foto de outro
   produto.
