@@ -39,6 +39,7 @@ describe('catálogos do repositório: ciclo novo chega a banco já carregado', (
     delete process.env.CATALOGOS_DIR;
     rmSync(pasta, { recursive: true, force: true });
     await prisma.produtoReferencia.deleteMany({ where: { marca_chave: CHAVE } });
+    await prisma.produtoReferencia.deleteMany({ where: { id: 'teste-issue41-floratta-qdb' } });
     await prisma.$disconnect();
   });
 
@@ -65,6 +66,26 @@ describe('catálogos do repositório: ciclo novo chega a banco já carregado', (
       where: { marca_chave: CHAVE, codigo_revista: { in: ['44444', '55555'] } }
     });
     expect(refs).toHaveLength(2);
+  });
+
+  it('issue #41: referência oficial na marca errada (Floratta na QDB) é removida na subida', async () => {
+    await prisma.produtoReferencia.create({
+      data: {
+        id: 'teste-issue41-floratta-qdb',
+        marca_chave: 'quem disse, berenice?',
+        marca_nome: 'Quem Disse, Berenice?',
+        chave: 'revista:90806',
+        nome: 'Estj Floratta Blue Reg/26',
+        codigo_revista: '90806',
+        preco_sugerido_centavos: 9590,
+        ciclo: 'Novembro/2026 (loja digital)',
+        origem: 'OFICIAL',
+        posicao: 1
+      }
+    });
+    await carregarCatalogosIniciais(prisma, log);
+    const ref = await prisma.produtoReferencia.findUnique({ where: { id: 'teste-issue41-floratta-qdb' } });
+    expect(ref).toBeNull();
   });
 
   it('segunda subida não recarrega ciclo já carregado nem apaga EAN aprendido', async () => {

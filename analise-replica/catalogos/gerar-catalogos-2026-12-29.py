@@ -13,9 +13,23 @@ Regras aplicadas (decisões dela):
   (Mary Kay tinha 7 "EAN" que eram o código copiado; Hinode tinha 105
   placeholders e códigos de 12/14 dígitos — todos descartados aqui.)
 
+- Marca dona manda (issue #41): a loja digital do Grupo Boticário é única e a
+  prévia misturou marcas — o mesmo código de revista vinha em duas marcas
+  (ex.: 90806 Floratta, do O Boticário, também em Quem Disse, Berenice? como
+  "Estj Floratta Blue Reg/26"), e a revista do O Boticário traz produto da
+  QDB (Friends, Instamatte, collab Cuide-Se Bem). A conversão corrige pela
+  evidência da fonte: prefixo da URL da foto (B/E/Q/Z = Boticário/Eudora/
+  QDB/O.U.i) e linha conhecida no nome; código repetido fica só na marca
+  dona, preferindo a linha que já estava nela e com foto da própria marca.
+- Nome limpo para a revendedora: sem sufixo de ciclo/campanha (Reg/26,
+  Nat/26), sem preço promocional dentro do nome e sem abreviação interna
+  (Comb/Ombo/Cj Flac/Shp+Cnd+Msc viram Combo/Conjunto de Flaconetes/
+  Shampoo+Condicionador+Máscara).
+
 Uso: gerar-catalogos-2026-12-29.py <pasta-ampliada-da-previa>
 """
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -23,6 +37,110 @@ from pathlib import Path
 MARCAS_FORA = {"DeMillus", "Jequiti"}
 RENOMEAR = {"Quem disse, Berenice?": "Quem Disse, Berenice?"}
 PLACEHOLDER_EAN = "7890000000000"
+# Prefixo da URL da foto na CDN do grupo = marca dona do produto.
+PREFIXO_FOTO_MARCA = {"B": "O Boticário", "E": "Eudora",
+                      "Q": "Quem Disse, Berenice?", "Z": "O.U.i Paris"}
+MARCAS_GRUPO = set(PREFIXO_FOTO_MARCA.values())
+# Linha conhecida no nome -> marca dona (só casos sem ambiguidade; collab
+# "Quem Disse, Berenice? By Cuide-Se Bem" é da QDB, como na base 2026-11).
+LINHA_MARCA = [
+    (re.compile(r"floratta", re.I), "O Boticário"),
+    (re.compile(r"quem disse|\bqdb\b|instamatte|\bberê\b", re.I), "Quem Disse, Berenice?"),
+]
+SUFIXO_CICLO = re.compile(r"\s+(reg|nat|cp|ciclo|rev)/\d{2,4}$", re.I)
+# Nome interno abreviado -> nome legível, por código (conservador: só expande
+# abreviação padrão, não inventa produto; 90871 é flaconete 3x1ml de R$ 1,99,
+# preço de amostra legítimo).
+NOME_POR_CODIGO = {
+    "90871": "Conjunto de Flaconetes Eudora Tonight 3x1Ml",
+    "88341": "Combo Acelera Crescimento Shampoo+Condicionador+Máscara",
+    "56789": "Combo Shampoo+Condicionador Hair-Plastia",
+}
+
+
+def limpar_nome(nome, codigo):
+    if codigo in NOME_POR_CODIGO:
+        return NOME_POR_CODIGO[codigo]
+    nome = SUFIXO_CICLO.sub("", nome.strip())
+    nome = re.sub(r"\s+De R\$ [\d.,]+ Por R\$ [\d.,]+$", "", nome)
+    nome = re.sub(r"^(Comb|Ombo)\b", "Combo", nome)
+    return nome.strip()
+
+
+def marca_dona(item):
+    """Marca dona do produto do grupo, pela foto e pela linha; senão a da prévia."""
+    if item["marca"] not in MARCAS_GRUPO:
+        return item["marca"]
+    m = re.search(r"/products?/([BEQZ])\d{5}/", item.get("imagemUrl") or "")
+    if m:
+        return PREFIXO_FOTO_MARCA[m.group(1)]
+    for padrao, marca in LINHA_MARCA:
+        if padrao.search(item["nome"]):
+            return marca
+    return item["marca"]
+
+
+def corrigir_marcas(itens, fora):
+    """Reatribui à marca dona e descarta o código repetido fora dela."""
+    for item in itens:
+        item["_marca_original"] = item["marca"]
+    # Código repetido entre marcas do grupo: a dona é a que a evidência de
+    # qualquer cópia aponta (prefixo da foto, depois linha no nome) — a cópia
+    # da revista do O Boticário nem sempre traz a linha no nome (89878, 90702).
+    por_codigo = {}
+    for item in itens:
+        if item["marca"] in MARCAS_GRUPO and item.get("codigoRevista"):
+            por_codigo.setdefault(item["codigoRevista"], []).append(item)
+    for copias in por_codigo.values():
+        if len({c["marca"] for c in copias}) < 2:
+            continue
+        dona = None
+        # Evidência forte: prefixo da foto de alguma cópia; depois linha.
+        for c in copias:
+            m = re.search(r"/products?/([BEQZ])\d{5}/", c.get("imagemUrl") or "")
+            if m:
+                dona = PREFIXO_FOTO_MARCA[m.group(1)]
+                break
+        else:
+            for c in copias:
+                for padrao, marca in LINHA_MARCA:
+                    if padrao.search(c["nome"]):
+                        dona = marca
+                        break
+                if dona:
+                    break
+        if dona:
+            for c in copias:
+                c["_dona_codigo"] = dona
+    for item in itens:
+        dona = item.pop("_dona_codigo", None) or marca_dona(item)
+        if dona != item["marca"]:
+            fora[f"{item['marca']} -> {dona}: marca corrigida ({item['codigoRevista']})"] += 1
+            item["marca"] = dona
+    # Mesmo código em duas linhas (uma era de outra marca): fica a que já
+    # estava na marca dona e tem foto da própria marca; a outra sai.
+    def pontos(item):
+        foto = re.search(r"/products?/([BEQZ])\d{5}/", item.get("imagemUrl") or "")
+        return ((item["_marca_original"] == item["marca"]) * 2
+                + bool(foto and PREFIXO_FOTO_MARCA[foto.group(1)] == item["marca"]) * 2
+                + (not SUFIXO_CICLO.search(item["_nome_original"])))
+    vistos, saida = {}, []
+    for item in itens:
+        codigo = item.get("codigoRevista")
+        chave = (item["marca"], codigo) if codigo and item["marca"] in MARCAS_GRUPO else None
+        if chave and chave in vistos:
+            anterior = vistos[chave]
+            fica, sai = (item, anterior) if pontos(item) > pontos(anterior) else (anterior, item)
+            fora[f"{sai['_marca_original']}: código repetido fora da marca dona ({sai['marca']}), descartado ({codigo})"] += 1
+            saida[saida.index(anterior)] = fica
+            vistos[chave] = fica
+            continue
+        if chave:
+            vistos[chave] = item
+        saida.append(item)
+    for item in saida:
+        item.pop("_marca_original"), item.pop("_nome_original")
+    return saida
 
 
 def ean_valido(ean, codigo):
@@ -53,12 +171,13 @@ def converter(produtos):
             "marca": marca,
             "codigoRevista": p.get("codigo"),
             "codigoBarras": ean_valido(p.get("ean"), p.get("codigo")),
-            "nome": p["nome"].strip(),
+            "nome": limpar_nome(p["nome"], p.get("codigo")),
+            "_nome_original": p["nome"].strip(),
             "variante": None,
             "precoVendaCentavos": round(p["preco"] * 100),
             "imagemUrl": p["foto_url"],
         })
-    return saida, fora
+    return corrigir_marcas(saida, fora), fora
 
 
 def main():

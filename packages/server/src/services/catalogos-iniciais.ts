@@ -34,7 +34,35 @@ interface ItemArquivo extends LinhaCatalogo {
  * A carga oficial preserva códigos/foto aprendidos (coalesce) e nunca apaga
  * produto que saiu do ciclo — ele fica como referência do ciclo anterior.
  */
+/**
+ * Referências oficiais já carregadas em banco em uso que estavam na marca
+ * errada (issue #41): a base da loja digital do Grupo Boticário trazia o
+ * estojo Floratta (linha do O Boticário, código 90806) dentro de Quem Disse,
+ * Berenice?. Corrigir só o arquivo não tira a referência de quem já carregou
+ * o ciclo antigo — ela continuaria achável pela busca por código. Apaga só a
+ * referência OFICIAL errada; produto já materializado na conta da revendedora
+ * não é tocado. Idempotente: roda a cada subida e não acha nada depois.
+ */
+const REFERENCIAS_OFICIAIS_ERRADAS = [
+  { marcaChave: normalizarTexto('Quem Disse, Berenice?'), codigoRevista: '90806', trechoNome: 'Floratta' }
+];
+
+async function corrigirReferenciasOficiaisErradas(db: PrismaClient, log: (msg: string) => void): Promise<void> {
+  for (const errada of REFERENCIAS_OFICIAIS_ERRADAS) {
+    const r = await db.produtoReferencia.deleteMany({
+      where: {
+        marca_chave: errada.marcaChave,
+        origem: 'OFICIAL',
+        codigo_revista: errada.codigoRevista,
+        nome: { contains: errada.trechoNome, mode: 'insensitive' }
+      }
+    });
+    if (r.count > 0) log(`Catálogo inicial: removida referência oficial na marca errada (${errada.codigoRevista} ${errada.trechoNome})`);
+  }
+}
+
 export async function carregarCatalogosIniciais(db: PrismaClient, log: (msg: string) => void): Promise<void> {
+  await corrigirReferenciasOficiaisErradas(db, log);
   const pasta = process.env.CATALOGOS_DIR ||
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../analise-replica/catalogos');
 
