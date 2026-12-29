@@ -1,5 +1,6 @@
 import type { EstoqueItem, Marca, Produto as ProdutoDb, ProdutoCodigo } from '@prisma/client';
 import { Centavos } from '@consultorasync/core';
+import { infoCustoProduto } from './custo-produto.js';
 
 /**
  * Situação do produto frente ao catálogo da marca: "fora do ciclo" quando veio de um catálogo
@@ -21,8 +22,8 @@ export function produtoParaDTO(p: ProdutoDb & { marca: Marca | null; itens_estoq
     operacao_id: p.operacao_id,
     marca_id: p.marca_id,
     marca_nome: p.marca?.nome ?? null,
-    /** Comissão da marca, para a tela estimar o custo na hora (issue #43). */
-    marca_percentual_padrao: p.marca?.percentual_padrao ?? null,
+    /** Comissão efetiva da marca (referência se ainda sem percentual), estimativa e aviso honesto. */
+    ...infoCustoProduto(p, p.marca),
     nome: p.nome,
     variante: p.variante,
     codigo_barras: p.codigo_barras,

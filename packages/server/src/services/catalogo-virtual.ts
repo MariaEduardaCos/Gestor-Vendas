@@ -10,6 +10,7 @@ import {
 } from '@consultorasync/core';
 import { imagemSegura } from './consulta-online.js';
 import { produtoParaDTO } from './produto-dto.js';
+import { ehCustoRealOuManual, percentualEfetivoMarca } from './custo-produto.js';
 import { ErroCodigoProduto, normalizarCodigoProduto, registrarCodigo, sincronizarCodigosDoEspelho } from './produto-codigos.js';
 
 /**
@@ -326,8 +327,8 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       // tinha sem custo (ou com estimativa velha) ganha a estimativa ao ser usado do catálogo.
       // Custo informado manualmente nunca é sobrescrito.
       const atual = await tx.produto.findFirst({ where: { id: existente.id, operacao_id: sessao.operacaoId } });
-      if (atual && atual.proveniencia_custo !== 'INFORMADO_MANUAL') {
-        const percentual = marca.percentual_padrao ?? percentualSugeridoMarca(marca.nome);
+      if (atual && !ehCustoRealOuManual(atual.proveniencia_custo)) {
+        const percentual = percentualEfetivoMarca(marca);
         if (percentual !== null) {
           if (marca.percentual_padrao === null) {
             await tx.marca.updateMany({ where: { id: marca.id, operacao_id: sessao.operacaoId }, data: { percentual_padrao: percentual } });
@@ -348,6 +349,11 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       return { produto: produtoParaDTO(produto!), criado: false, codigoVinculado };
     }
 
+    const percentualNovo = percentualEfetivoMarca(marca);
+    if (marca.percentual_padrao === null && percentualNovo !== null) {
+      await tx.marca.updateMany({ where: { id: marca.id, operacao_id: sessao.operacaoId }, data: { percentual_padrao: percentualNovo } });
+      marca.percentual_padrao = percentualNovo;
+    }
     const dominio = new Produto({
       operacaoId: sessao.operacaoId,
       marcaId: marca.id,
@@ -356,7 +362,7 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       codigoBarras: ref.codigo_barras,
       codigoRevista: ref.codigo_revista,
       precoVendaCentavos: ref.preco_sugerido_centavos,
-      percentualDescontoMarca: marca.percentual_padrao
+      percentualDescontoMarca: percentualNovo
     });
     const produto = await tx.produto.create({
       data: {

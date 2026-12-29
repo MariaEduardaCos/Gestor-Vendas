@@ -8,6 +8,7 @@ import {
   createProblemDetails
 } from '@consultorasync/core';
 import { carregarCatalogoAutomatico, sincronizarCatalogosAutomaticos } from '../services/catalogo-marca.js';
+import { ehCustoRealOuManual } from '../services/custo-produto.js';
 
 interface MarcaBody {
   nome: string;
@@ -288,10 +289,12 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
       // custo informado manualmente nunca é sobrescrito.
       if (atualizada.percentual_padrao !== null && atualizada.percentual_padrao !== existente.percentual_padrao) {
         const produtos = await request.tenantPrisma.produto.findMany({
-          where: { marca_id: atualizada.id, proveniencia_custo: { not: 'INFORMADO_MANUAL' } },
-          select: { id: true, preco_venda_centavos: true }
+          where: { marca_id: atualizada.id },
+          select: { id: true, preco_venda_centavos: true, proveniencia_custo: true }
         });
         for (const produto of produtos) {
+          // Custo real de documento/manual nunca é sobrescrito pela estimativa nova.
+          if (ehCustoRealOuManual(produto.proveniencia_custo)) continue;
           const { custoCentavos, provenienciaCusto } = Produto.calcularCusto(produto.preco_venda_centavos, {
             percentualDescontoMarca: atualizada.percentual_padrao
           });
@@ -300,6 +303,15 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
             data: { custo_centavos: custoCentavos, proveniencia_custo: provenienciaCusto }
           });
         }
+      }
+
+      if (atualizada.percentual_padrao === null && existente.percentual_padrao !== null) {
+        // Percentual removido (marca sem referência): estimativa velha não fica fingindo
+        // precisão — volta a desconhecido; custo real/manual não é tocado.
+        await request.tenantPrisma.produto.updateMany({
+          where: { marca_id: atualizada.id, operacao_id: session.operacaoId, proveniencia_custo: 'ESTIMADO_PERCENTUAL' },
+          data: { custo_centavos: null, proveniencia_custo: 'DESCONHECIDO' }
+        });
       }
 
       // Auditoria nominal com operador e timestamp UTC

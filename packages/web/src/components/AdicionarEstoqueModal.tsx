@@ -207,6 +207,11 @@ export function AdicionarEstoqueModal({ isOpen, produto, presentesAtuais = 0, se
             <p className="text-meta text-status-alert">Digite só o valor, por exemplo 25,90.</p>
           ) : (
             <>
+              {inicial.centavos === null && custoCentavos === null && (
+                <p className="text-meta text-status-alert">
+                  Custo desconhecido: {produto.marca_nome ? `a marca ${produto.marca_nome} está sem percentual definido` : 'produto sem marca'}, então não dá para estimar o custo pelo percentual. Informe quanto pagou ou defina o percentual da marca — não será gravado como R$ 0,00.
+                </p>
+              )}
               {inicial.estimado && inicial.centavos !== null && custoCentavos === inicial.centavos && (
                 <p className="text-meta text-ink-muted">
                   Custo estimado{inicial.percentual !== null ? ` pela sua comissão de ${String(inicial.percentual).replace('.', ',')}%` : ''} sobre o preço de revista — ajuste se pagou outro valor.

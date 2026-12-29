@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { classificarCodigo, normalizarTexto } from '@consultorasync/core';
+import { classificarCodigo, normalizarTexto, percentualSugeridoMarca } from '@consultorasync/core';
 import type { ProdutoDTO, MarcaDTO, CodigoProdutoDTO } from '../types/produto';
 
 interface ProdutoModalProps {
@@ -142,26 +142,37 @@ export function ProdutoModal({
   const precoVendaCentavos = parseReaisParaCentavos(precoVendaReais);
   const custoManualCentavos = informarCustoManual ? parseReaisParaCentavos(custoManualReais) : null;
 
-  // Cálculo de custo em tempo real para feedback visual
+  // Cálculo de custo em tempo real: estimativa = preço x (1 - percentual da
+  // marca), com o percentual de referência se a marca ainda não tem um.
+  // Custo real de documento/manual nunca vira estimativa na tela.
+  const percentualEfetivo = marcaSelecionada
+    ? (marcaSelecionada.percentual_padrao ?? percentualSugeridoMarca(marcaSelecionada.nome))
+    : null;
+  const custoDocumento =
+    produtoParaEditar?.proveniencia_custo === 'INFORMADO' && produtoParaEditar.custo_centavos !== null
+      ? produtoParaEditar.custo_centavos
+      : null;
   let custoPreviewFormatado = 'Desconhecido';
   let badgeProveniencia = 'DESCONHECIDO';
-  let explicacaoCusto = 'Sem custo nem percentual associado. O custo será mantido como Desconhecido.';
+  let explicacaoCusto = !marcaSelecionada
+    ? 'Custo desconhecido: produto sem marca, então não há percentual para estimar o custo. Escolha a marca ou informe o custo manual — não será gravado como R$ 0,00.'
+    : percentualEfetivo === null
+      ? `Custo desconhecido: a marca ${marcaSelecionada.nome} está sem percentual definido, então não dá para estimar o custo. Defina o percentual da marca ou informe o custo manual — não será gravado como R$ 0,00.`
+      : 'Informe o preço de venda para estimar o custo pelo percentual da marca.';
 
   if (informarCustoManual && custoManualCentavos !== null && custoManualCentavos >= 0) {
-    custoPreviewFormatado = (custoManualCentavos / 100).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL'
-    });
+    custoPreviewFormatado = (custoManualCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     badgeProveniencia = 'INFORMADO_MANUAL';
-    explicacaoCusto = 'Custo fixado manualmente por você.';
-  } else if (!informarCustoManual && precoVendaCentavos && precoVendaCentavos > 0 && marcaSelecionada?.percentual_padrao !== null && marcaSelecionada?.percentual_padrao !== undefined) {
-    const custoCalc = Math.round(precoVendaCentavos * (1 - marcaSelecionada.percentual_padrao / 100));
-    custoPreviewFormatado = (custoCalc / 100).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL'
-    });
+    explicacaoCusto = 'Custo fixado manualmente por você; a estimativa da marca não sobrescreve.';
+  } else if (!informarCustoManual && custoDocumento !== null) {
+    custoPreviewFormatado = (custoDocumento / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    badgeProveniencia = 'INFORMADO';
+    explicacaoCusto = 'Custo real do documento da marca (NF-e/extrato); a estimativa não sobrescreve.';
+  } else if (!informarCustoManual && precoVendaCentavos && precoVendaCentavos > 0 && percentualEfetivo !== null && marcaSelecionada) {
+    const custoCalc = Math.round(precoVendaCentavos * (1 - percentualEfetivo / 100));
+    custoPreviewFormatado = (custoCalc / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     badgeProveniencia = 'ESTIMADO_PERCENTUAL';
-    explicacaoCusto = `Calculado com base no desconto de ${marcaSelecionada.percentual_padrao}% da marca ${marcaSelecionada.nome}.`;
+    explicacaoCusto = `Custo estimado pela sua comissão de ${String(percentualEfetivo).replace('.', ',')}% da marca ${marcaSelecionada.nome} sobre o preço de venda — ajuste informando o custo manual se pagou outro valor.`;
   }
 
   const cabecalhos = () => ({
@@ -522,6 +533,7 @@ export function ProdutoModal({
               >
                 {badgeProveniencia === 'ESTIMADO_PERCENTUAL' && '📊 Estimado via Marca'}
                 {badgeProveniencia === 'INFORMADO_MANUAL' && '✍️ Informado Manual'}
+                {badgeProveniencia === 'INFORMADO' && '🧾 Custo do documento'}
                 {badgeProveniencia === 'DESCONHECIDO' && '❓ Custo Desconhecido'}
               </span>
             </div>

@@ -8,6 +8,7 @@ import {
   sugerirMarcaPorEmitente
 } from '@consultorasync/core';
 import { recalcularStatusEncomendas } from '../services/encomenda-status.js';
+import { avisoSemCusto, ehCustoRealOuManual, estimarCusto, percentualEfetivoMarca } from '../services/custo-produto.js';
 
 interface PreviaNfeBody {
   xml?: string;
@@ -19,9 +20,11 @@ interface ItemConfirmacaoNfe {
   codigo_produto?: string | null;
   ean?: string | null;
   quantidade: number;
-  custo_real_unitario_centavos: number;
+  custo_real_unitario_centavos?: number | null;
   preco_venda_centavos?: number | null;
   produto_id?: string | null;
+  /** Brinde/bonificação: custo real zero do documento, não estimar. */
+  brinde?: boolean;
 }
 
 interface DuplicataConfirmacaoNfe {
@@ -131,18 +134,34 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
       const sugestao = sugerirCasamentoItemNfe(item, produtos);
       const produtoSugerido = sugestao ? produtos.find((p) => p.id === sugestao.produto_id) : null;
 
-      // Sugestão de preço de venda caso vire produto novo (usando percentual da marca sugerida ou 30%)
-      const pct = marcaSugerida?.percentual_padrao ?? 30;
-      const fator = pct > 0 && pct < 95 ? 1 - pct / 100 : 0.7;
+      // Preço sugerido só a partir de custo real + percentual efetivo da marca
+      // (sem percentual genérico inventado). Sem custo real no documento, a
+      // prévia já mostra a estimativa pelo percentual ou o aviso honesto.
+      const pct = percentualEfetivoMarca(marcaSugerida);
+      const temCustoReal = item.custo_real_unitario_centavos > 0;
       const precoVendaSugerido =
-        produtoSugerido?.preco_venda_centavos ?? Math.round(item.custo_real_unitario_centavos / fator);
+        produtoSugerido?.preco_venda_centavos ??
+        (temCustoReal && pct !== null && pct > 0 && pct < 95
+          ? Math.round(item.custo_real_unitario_centavos / (1 - pct / 100))
+          : temCustoReal
+            ? item.custo_real_unitario_centavos
+            : 0);
+      const estimativa = temCustoReal ? null : estimarCusto(precoVendaSugerido, marcaSugerida);
 
       return {
         ...item,
+        brinde: false,
         sugestao_produto_id: sugestao?.produto_id ?? null,
         sugestao_confianca: sugestao?.confianca ?? null,
         sugestao_motivo: sugestao?.motivo ?? null,
         preco_venda_sugerido_centavos: precoVendaSugerido,
+        custo_estimado_centavos: estimativa?.custo_centavos ?? null,
+        custo_estimado_percentual: estimativa?.percentual ?? null,
+        aviso_custo: temCustoReal
+          ? null
+          : estimativa
+            ? `Sem custo real no documento: custo estimado pela sua comissão de ${String(estimativa.percentual).replace('.', ',')}% sobre o preço de venda.`
+            : avisoSemCusto({ marca: marcaSugerida, precoCentavos: precoVendaSugerido }),
         encomendas_aguardando: sugestao ? (encomendasPorProduto.get(sugestao.produto_id) ?? 0) : 0
       };
     });
@@ -169,7 +188,7 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
       marcas: marcas.map((m) => ({
         id: m.id,
         nome: m.nome,
-        percentual_padrao: m.percentual_padrao
+        percentual_padrao: percentualEfetivoMarca(m)
       })),
       produtos: produtos.map((p) => ({
         id: p.id,
@@ -238,12 +257,37 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
         .send(createProblemDetails(404, 'MARCA_NAO_ENCONTRADA', 'Marca não encontrada', 'A marca escolhida não pertence a esta operação.'));
     }
 
+    // Produto novo sem custo real e sem preço: não dá para estimar nem cadastrar
+    // com preço zero silencioso — pede o preço na prévia.
+    const semPreco = body.itens.find(
+      (item) =>
+        !item.brinde &&
+        !item.produto_id &&
+        !(item.preco_venda_centavos && item.preco_venda_centavos > 0) &&
+        !(item.custo_real_unitario_centavos && item.custo_real_unitario_centavos > 0)
+    );
+    if (semPreco) {
+      return reply
+        .status(400)
+        .type('application/problem+json')
+        .send(
+          createProblemDetails(
+            400,
+            'PRECO_OBRIGATORIO_SEM_CUSTO',
+            'Preço de venda obrigatório',
+            `O item "${semPreco.descricao}" veio sem custo real no documento e sem preço de venda: informe o preço na prévia para estimar o custo pelo percentual da marca, ou cadastre o produto antes.`
+          )
+        );
+    }
+
     let resultado;
     try {
       resultado = await fastify.prisma.$transaction(async (tx) => {
         let produtosCriados = 0;
         let codigosAprendidos = 0;
         let itensVinculadosClientes = 0;
+        let itensCustoEstimado = 0;
+        let itensSemCusto = 0;
         const encomendasAfetadas = new Set<string>();
         // EC-02: evita duplicar produto quando a mesma NF-e traz o mesmo item em 2 linhas <det>
         const criadosNoLote = new Map<string, string>();
@@ -275,35 +319,69 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
         }
       });
 
-      const pctMarca = marca.percentual_padrao ?? 30;
-      const fatorMarca = pctMarca > 0 && pctMarca < 95 ? 1 - pctMarca / 100 : 0.7;
+      const pctMarca = percentualEfetivoMarca(marca);
 
       for (const item of body.itens) {
         const qtd = Math.max(1, Math.round(Number(item.quantidade) || 1));
-        const custoUnit = Math.max(0, Math.round(Number(item.custo_real_unitario_centavos) || 0));
+        // Custo real do documento: brinde é zero de verdade; zero/ausente sem
+        // brinde é "documento sem custo" e cai na estimativa (nunca zero silencioso).
+        const custoRealUnitario = item.brinde
+          ? 0
+          : item.custo_real_unitario_centavos && item.custo_real_unitario_centavos > 0
+            ? Math.round(item.custo_real_unitario_centavos)
+            : null;
         const eanLimpo = item.ean ? item.ean.replace(/\D/g, '') : null;
         const codProdLimpo = item.codigo_produto ? item.codigo_produto.trim() : null;
         const ehCodigoRevista = codProdLimpo ? /^\d{3,7}$/.test(codProdLimpo) : false;
 
         let produtoId = item.produto_id ?? null;
+        const existente = produtoId
+          ? await tx.produto.findFirst({ where: { id: produtoId, operacao_id: session.operacaoId } })
+          : null;
+        if (produtoId && !existente) produtoId = null;
 
-        if (produtoId) {
-          const existente = await tx.produto.findFirst({
-            where: { id: produtoId, operacao_id: session.operacaoId }
-          });
-          if (!existente) {
-            produtoId = null;
+        const precoVendaNovo =
+          item.preco_venda_centavos && item.preco_venda_centavos > 0
+            ? Math.round(item.preco_venda_centavos)
+            : custoRealUnitario && custoRealUnitario > 0 && pctMarca !== null && pctMarca > 0 && pctMarca < 95
+              ? Math.round(custoRealUnitario / (1 - pctMarca / 100))
+              : (custoRealUnitario ?? 0);
+
+        // Resolve o custo do item/produto: real do documento > manual/real já
+        // gravado > estimativa pelo percentual da marca > desconhecido honesto.
+        let custoUnit: number | null;
+        let origemCusto: string;
+        if (custoRealUnitario !== null) {
+          custoUnit = custoRealUnitario;
+          origemCusto = 'INFORMADO';
+        } else if (existente && existente.custo_centavos !== null && ehCustoRealOuManual(existente.proveniencia_custo)) {
+          custoUnit = existente.custo_centavos;
+          origemCusto = existente.proveniencia_custo;
+        } else {
+          const estimativa = estimarCusto(existente?.preco_venda_centavos ?? precoVendaNovo, marca);
+          if (estimativa) {
+            custoUnit = estimativa.custo_centavos;
+            origemCusto = estimativa.proveniencia_custo;
+            itensCustoEstimado += 1;
           } else {
-            await tx.produto.update({
-              where: { id: existente.id },
-              data: {
-                custo_centavos: custoUnit,
-                proveniencia_custo: 'INFORMADO',
-                ...(eanLimpo && !existente.codigo_barras ? { codigo_barras: eanLimpo } : {}),
-                ...(ehCodigoRevista && !existente.codigo_revista ? { codigo_revista: codProdLimpo } : {})
-              }
-            });
+            custoUnit = null;
+            origemCusto = 'DESCONHECIDO';
+            itensSemCusto += 1;
           }
+        }
+
+        if (existente && produtoId) {
+          await tx.produto.update({
+            where: { id: existente.id },
+            data: {
+              // Sem custo real, estimativa/desconhecido nunca apaga manual/real gravado.
+              ...(custoRealUnitario !== null || !ehCustoRealOuManual(existente.proveniencia_custo)
+                ? { custo_centavos: custoUnit, proveniencia_custo: origemCusto }
+                : {}),
+              ...(eanLimpo && !existente.codigo_barras ? { codigo_barras: eanLimpo } : {}),
+              ...(ehCodigoRevista && !existente.codigo_revista ? { codigo_revista: codProdLimpo } : {})
+            }
+          });
         }
 
         if (!produtoId) {
@@ -316,11 +394,6 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
             produtoId = jaCriadoNoLote;
           } else {
             produtoId = gerarUuidV7();
-            const precoVenda =
-              item.preco_venda_centavos && item.preco_venda_centavos > 0
-                ? Math.round(item.preco_venda_centavos)
-                : Math.max(custoUnit, Math.round(custoUnit / fatorMarca));
-
             await tx.produto.create({
               data: {
                 id: produtoId,
@@ -329,9 +402,9 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
                 nome: item.descricao.trim().slice(0, 180) || 'Produto da NF-e',
                 codigo_barras: eanLimpo,
                 codigo_revista: ehCodigoRevista ? codProdLimpo : null,
-                preco_venda_centavos: precoVenda,
+                preco_venda_centavos: precoVendaNovo,
                 custo_centavos: custoUnit,
-                proveniencia_custo: 'INFORMADO'
+                proveniencia_custo: origemCusto
               }
             });
             criadosNoLote.set(chaveLote, produtoId);
@@ -433,7 +506,7 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
               encomenda_id: ic.encomenda_id,
               item_conta_id: ic.id,
               custo_unitario_centavos: custoUnit,
-              origem_custo: 'INFORMADO'
+              origem_custo: origemCusto
             }
           });
 
@@ -443,7 +516,7 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
               where: { id: ic.id },
               data: {
                 custo_unitario_centavos: custoUnit,
-                origem_custo: 'INFORMADO'
+                origem_custo: origemCusto
               }
             });
           }
@@ -462,7 +535,7 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
               destinacao: 'PRONTA_ENTREGA',
               quantidade: restante,
               custo_unitario_centavos: custoUnit,
-              origem_custo: 'INFORMADO'
+              origem_custo: origemCusto
             }
           });
         }
@@ -499,7 +572,15 @@ export const nfeRoutes: FastifyPluginAsync = async (fastify) => {
         produtos_criados: produtosCriados,
         codigos_aprendidos: codigosAprendidos,
         itens_vinculados_clientes: itensVinculadosClientes,
-        boletos_criados: boletosCriados
+        boletos_criados: boletosCriados,
+        itens_custo_estimado: itensCustoEstimado,
+        itens_sem_custo: itensSemCusto,
+        aviso_custo:
+          itensSemCusto > 0
+            ? `Item(ns) sem custo real no documento ficaram com custo desconhecido: ${avisoSemCusto({ marca, precoCentavos: percentualEfetivoMarca(marca) === null ? 1 : 0 })}`
+            : itensCustoEstimado > 0
+              ? 'Item(ns) sem custo real no documento entraram com custo estimado pelo percentual da marca.'
+              : null
       };
 
       await tx.registroAuditoria.create({

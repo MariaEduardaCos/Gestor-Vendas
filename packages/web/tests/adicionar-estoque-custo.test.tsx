@@ -55,4 +55,18 @@ describe('Adicionar ao estoque: custo estimado já preenchido (#43)', () => {
     expect(html).toContain('value="55,55"');
     expect(html).not.toContain('Custo estimado');
   });
+
+  it('sem marca/percentual, avisa custo desconhecido em vez de zero silencioso', () => {
+    const html = renderToStaticMarkup(
+      <AdicionarEstoqueModal
+        isOpen
+        produto={{ ...base, marca_nome: null, custo_centavos: null, preco_venda_centavos: 10000, marca_percentual_padrao: null }}
+        onClose={() => {}}
+        onAdicionado={() => {}}
+      />
+    );
+    expect(html).toContain('Custo desconhecido');
+    expect(html).toContain('sem marca');
+    expect(html).not.toContain('value="0,00"');
+  });
 });

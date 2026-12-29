@@ -12,6 +12,7 @@ import type { TenantPrismaClient } from '../db/tenant-prisma.js';
 import { imagemSegura } from './consulta-online.js';
 import { acharReferenciaExistente } from './catalogo-oficial.js';
 import { sincronizarCodigosDoEspelho } from './produto-codigos.js';
+import { ehCustoRealOuManual, estimarCusto, percentualEfetivoMarca } from './custo-produto.js';
 
 /**
  * Aplicação do catálogo de uma marca na conta da revendedora (manual ou automática, issue #32).
@@ -132,7 +133,7 @@ export async function aplicarCatalogoMarca(
           codigoBarras: linha.codigoBarras,
           codigoRevista: linha.codigoRevista,
           precoVendaCentavos: linha.precoVendaCentavos,
-          percentualDescontoMarca: marca.percentual_padrao
+          percentualDescontoMarca: percentualEfetivoMarca(marca)
         });
         await tx.produto.create({
           data: {
@@ -158,14 +159,13 @@ export async function aplicarCatalogoMarca(
       if (acao.tipo === 'SEM_MUDANCA') {
         // Preço igual, mas a estimativa acompanha a comissão atual da marca (issue #43);
         // custo manual continua intocado.
-        const estimativa =
-          atual.proveniencia_custo === 'INFORMADO_MANUAL' || marca.percentual_padrao === null
-            ? null
-            : Produto.calcularCusto(atual.preco_venda_centavos, { percentualDescontoMarca: marca.percentual_padrao });
+        const estimativa = ehCustoRealOuManual(atual.proveniencia_custo)
+          ? null
+          : estimarCusto(atual.preco_venda_centavos, marca);
         await tx.produto.updateMany({
           where: { id: atual.id, operacao_id: ctx.operacaoId },
           data: {
-            ...(estimativa ? { custo_centavos: estimativa.custoCentavos, proveniencia_custo: estimativa.provenienciaCusto } : {}),
+            ...(estimativa ? { custo_centavos: estimativa.custo_centavos, proveniencia_custo: estimativa.proveniencia_custo } : {}),
             ciclo_catalogo: ciclo,
             codigo_barras: atual.codigo_barras ?? linha.codigoBarras,
             codigo_revista: linha.codigoRevista ?? atual.codigo_revista,
@@ -181,8 +181,9 @@ export async function aplicarCatalogoMarca(
         continue;
       }
 
-      // Preço novo: custo informado manualmente é mantido; estimativa é recalculada pelo percentual da marca.
-      const custoManual = atual.proveniencia_custo === 'INFORMADO_MANUAL' ? atual.custo_centavos : null;
+      // Preço novo: custo real/manual é mantido como está; estimativa é recalculada
+      // pelo percentual efetivo da marca (referência se ela ainda não tem percentual).
+      const preservarCusto = ehCustoRealOuManual(atual.proveniencia_custo) && atual.custo_centavos !== null;
       const atualizado = new Produto({
         id: atual.id,
         operacaoId: ctx.operacaoId,
@@ -191,8 +192,9 @@ export async function aplicarCatalogoMarca(
         variante: atual.variante,
         codigoBarras: atual.codigo_barras ?? linha.codigoBarras,
         precoVendaCentavos: linha.precoVendaCentavos,
-        custoManualCentavos: custoManual,
-        percentualDescontoMarca: custoManual === null ? marca.percentual_padrao : null
+        ...(preservarCusto
+          ? { custoCentavos: atual.custo_centavos, provenienciaCusto: atual.proveniencia_custo as never }
+          : { percentualDescontoMarca: percentualEfetivoMarca(marca) })
       });
       await tx.produto.updateMany({
         where: { id: atual.id, operacao_id: ctx.operacaoId },
