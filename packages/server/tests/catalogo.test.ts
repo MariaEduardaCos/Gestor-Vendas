@@ -120,7 +120,10 @@ describe('Catálogo da marca: prévia e atualização dos produtos pelo ciclo', 
       payload: { ciclo: 'Ciclo 17/2026', itens: catalogo, compartilhar: true }
     });
     expect(compartilhar.statusCode).toBe(200);
-    const marcaB = (await app.inject({ method: 'POST', url: '/api/marcas', headers: auth(tokenB), payload: { nome: 'NATURA', percentual_padrao: 25 } })).json().id;
+    // #32: criar a marca já carrega o catálogo compartilhado disponível, sem clique extra.
+    const criacaoB = (await app.inject({ method: 'POST', url: '/api/marcas', headers: auth(tokenB), payload: { nome: 'NATURA', percentual_padrao: 25 } })).json();
+    const marcaB = criacaoB.id;
+    expect(criacaoB).toMatchObject({ catalogo_ciclo: 'Ciclo 17/2026', catalogo_automatico: { carregado: true, novos: 2 } });
 
     const marcasB = (await app.inject({ method: 'GET', url: '/api/marcas', headers: auth(tokenB) })).json();
     expect(marcasB[0].catalogo_compartilhado_quantidade).toBe(2);
@@ -129,13 +132,14 @@ describe('Catálogo da marca: prévia e atualização dos produtos pelo ciclo', 
     expect(ref).toMatchObject({ ciclo: 'Ciclo 17/2026', quantidade: 2 });
     expect(Object.keys(ref.itens[0]).sort()).toEqual(['codigoBarras', 'codigoRevista', 'imagemUrl', 'nome', 'precoVendaCentavos', 'variante']);
 
+    // Recarga manual do mesmo ciclo (exceção) não duplica: já veio carregado na criação.
     const aplicar = await app.inject({
       method: 'POST',
       url: `/api/marcas/${marcaB}/catalogo`,
       headers: auth(tokenB),
       payload: { ciclo: ref.ciclo, itens: ref.itens }
     });
-    expect(aplicar.json()).toMatchObject({ novos: 2 });
+    expect(aplicar.json()).toMatchObject({ novos: 0, sem_mudanca: 2 });
     // Custo de B usa o percentual de B (25%), não o de A
     const hidratanteB = await prisma.produto.findFirst({ where: { operacao_id: operacaoB, codigo_barras: '7891033000011' } });
     expect(hidratanteB).toMatchObject({ custo_centavos: 4493 });

@@ -34,6 +34,10 @@ interface ItemPrevia {
   sugestao_confianca: 'ALTA' | 'MEDIA' | null;
   sugestao_motivo: 'EAN' | 'CODIGO_PRODUTO' | 'NOME' | null;
   preco_venda_sugerido_centavos: number;
+  brinde?: boolean;
+  custo_estimado_centavos?: number | null;
+  custo_estimado_percentual?: number | null;
+  aviso_custo?: string | null;
   encomendas_aguardando: number;
 }
 
@@ -85,6 +89,9 @@ interface ConfirmacaoResposta {
   codigos_aprendidos: number;
   itens_vinculados_clientes: number;
   boletos_criados: number;
+  itens_custo_estimado?: number;
+  itens_sem_custo?: number;
+  aviso_custo?: string | null;
 }
 
 export function ImportarNfePage() {
@@ -171,6 +178,7 @@ export function ImportarNfePage() {
           ean: it.ean,
           quantidade: it.quantidade,
           custo_real_unitario_centavos: it.custo_real_unitario_centavos,
+          brinde: it.brinde ?? false,
           preco_venda_centavos: produtoId ? null : precoVendaCentavos,
           produto_id: produtoId
         };
@@ -380,10 +388,17 @@ export function ImportarNfePage() {
                         </div>
 
                         <div className="text-left sm:text-right shrink-0">
-                          <p className="text-meta text-ink-muted">Custo real unitário</p>
-                          <p className="text-title-md font-bold tabular-nums text-ink-primary">
-                            {formatarReais(it.custo_real_unitario_centavos)}
+                          <p className="text-meta text-ink-muted">
+                            {it.custo_real_unitario_centavos > 0 ? 'Custo real unitário' : 'Sem custo real no documento'}
                           </p>
+                          <p className="text-title-md font-bold tabular-nums text-ink-primary">
+                            {it.custo_real_unitario_centavos > 0
+                              ? formatarReais(it.custo_real_unitario_centavos)
+                              : it.custo_estimado_centavos != null
+                                ? `${formatarReais(it.custo_estimado_centavos)} (estimado${it.custo_estimado_percentual != null ? `, comissão de ${String(it.custo_estimado_percentual).replace('.', ',')}%` : ''})`
+                                : 'Custo desconhecido'}
+                          </p>
+                          {it.aviso_custo && <p className="text-meta text-status-alert max-w-xs">{it.aviso_custo}</p>}
                           {it.frete_rateado_centavos > 0 && (
                             <p className="text-meta text-ink-muted tabular-nums">
                               inclui {formatarReais(it.frete_rateado_centavos)} de frete

@@ -8,6 +8,7 @@ import { NovoProdutoModal } from '../components/NovoProdutoModal';
 import { ProdutoModal } from '../components/ProdutoModal';
 import { AdicionarEstoqueModal, type ProdutoParaEstoque } from '../components/AdicionarEstoqueModal';
 import { EstoqueInicialModal } from '../components/EstoqueInicialModal';
+import { MarcasModal } from '../components/MarcasModal';
 import type { EstoqueLinha } from '../types/gestao';
 import { filtrarEstoque, temMovimentoAtual } from './estoque/filtros';
 
@@ -28,7 +29,11 @@ function paraProduto(e: EstoqueLinha): ProdutoParaEstoque {
     nome: e.produto_nome,
     variante: e.produto_variante,
     imagem_url: e.produto_imagem_url,
-    marca_nome: e.marca_nome
+    marca_nome: e.marca_nome,
+    custo_centavos: e.produto_custo_centavos,
+    preco_venda_centavos: e.produto_preco_venda_centavos,
+    marca_percentual_padrao: e.marca_percentual_padrao,
+    proveniencia_custo: e.produto_proveniencia_custo
   };
 }
 
@@ -44,6 +49,7 @@ export function EstoquePage() {
   const [codigoManual, setCodigoManual] = useState('');
   const [paraAdicionar, setParaAdicionar] = useState<ProdutoParaEstoque | null>(null);
   const [paraCorrigir, setParaCorrigir] = useState<EstoqueLinha | null>(null);
+  const [gerenciandoMarcas, setGerenciandoMarcas] = useState(false);
 
   const termo = busca.trim().toLowerCase();
   // Issue #22: zerado é histórico; fora da lista padrão, acessível pelo filtro.
@@ -55,7 +61,14 @@ export function EstoquePage() {
       <CabecalhoPagina
         titulo="Estoque e produtos"
         descricao="Quanto você tem em casa, quanto já é de clientes e o que está para chegar."
-        acoes={<Botao onClick={() => setEscolhendoProduto(true)}>+ Adicionar ao estoque</Botao>}
+        acoes={
+          <>
+            <Botao variante="secundario" onClick={() => setGerenciandoMarcas(true)}>
+              Gerenciar marcas
+            </Botao>
+            <Botao onClick={() => setEscolhendoProduto(true)}>+ Adicionar ao estoque</Botao>
+          </>
+        }
       />
       <div className="mb-4">
         <Filtros<Aba>
@@ -169,7 +182,10 @@ export function EstoquePage() {
             variante: produto.variante,
             imagem_url: produto.imagem_url,
             marca_nome: produto.marca_nome,
-            custo_centavos: produto.custo_centavos
+            custo_centavos: produto.custo_centavos,
+            preco_venda_centavos: produto.preco_venda_centavos,
+            marca_percentual_padrao: produto.marca_percentual_padrao,
+            proveniencia_custo: produto.proveniencia_custo
           });
         }}
         onCriarManual={(termo) => {
@@ -195,7 +211,10 @@ export function EstoquePage() {
               variante: produto.variante,
               imagem_url: produto.imagem_url,
               marca_nome: produto.marca_nome,
-              custo_centavos: produto.custo_centavos
+              custo_centavos: produto.custo_centavos,
+              preco_venda_centavos: produto.preco_venda_centavos,
+              marca_percentual_padrao: produto.marca_percentual_padrao,
+              proveniencia_custo: produto.proveniencia_custo
             });
           }
         }}
@@ -208,6 +227,13 @@ export function EstoquePage() {
         sessionToken={token ?? undefined}
         onClose={() => setParaAdicionar(null)}
         onAdicionado={notificarAlteracao}
+      />
+
+      <MarcasModal
+        isOpen={gerenciandoMarcas}
+        onClose={() => setGerenciandoMarcas(false)}
+        sessionToken={token ?? undefined}
+        onMarcasAtualizadas={notificarAlteracao}
       />
 
       <EstoqueInicialModal
