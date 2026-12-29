@@ -5,10 +5,12 @@ import {
   classificarCodigo,
   gerarUuidV7,
   normalizarTexto,
+  percentualSugeridoMarca,
   variantesCodigoBarras
 } from '@consultorasync/core';
 import { imagemSegura } from './consulta-online.js';
 import { produtoParaDTO } from './produto-dto.js';
+import { ehCustoRealOuManual, percentualEfetivoMarca } from './custo-produto.js';
 import { ErroCodigoProduto, normalizarCodigoProduto, registrarCodigo, sincronizarCodigosDoEspelho } from './produto-codigos.js';
 
 /**
@@ -22,6 +24,9 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 export const LIMITE_SUGESTOES_PADRAO = 30;
 export const LIMITE_SUGESTOES_MAXIMO = 60;
+
+// Prioridade máxima da foto do catálogo sobre upload próprio (#29).
+import { fotoDoCiclo } from './foto-catalogo-prioridade.js';
 
 interface MarcaDaConta {
   id: string;
@@ -300,7 +305,11 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
     const daConta = (await marcasDaConta(tx, sessao.operacaoId)).find((m) => m.chave === ref.marca_chave);
     const marca =
       (daConta && (await tx.marca.findFirst({ where: { id: daConta.id, operacao_id: sessao.operacaoId } }))) ||
-      (await tx.marca.create({ data: { id: gerarUuidV7(), operacao_id: sessao.operacaoId, nome: ref.marca_nome } }));
+      (await tx.marca.create({
+        // Marca conhecida já nasce com o percentual de referência dela (issues #32/#43):
+        // sem isso o produto do catálogo entrava sem custo estimado.
+        data: { id: gerarUuidV7(), operacao_id: sessao.operacaoId, nome: ref.marca_nome, percentual_padrao: percentualSugeridoMarca(ref.marca_nome) }
+      }));
     const marcaNova = !daConta;
 
     const existente = acharProdutoDaLinha(
@@ -316,7 +325,39 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
         { id: existente.id, codigo_barras: ref.codigo_barras, codigo_revista: ref.codigo_revista },
         'CATALOGO'
       );
+      // Foto do catálogo tem prioridade máxima sobre upload próprio (#29):
+      // o upload fica preservado em imagem_anterior_url. Foto aprendida é mantida.
+      const atualFoto = await tx.produto.findFirst({ where: { id: existente.id, operacao_id: sessao.operacaoId } });
+      if (
+        atualFoto &&
+        imagemSegura(ref.imagem_url) &&
+        (!atualFoto.imagem_url || atualFoto.imagem_url === imagemSegura(ref.imagem_url) || atualFoto.imagem_origem === 'UPLOAD')
+      ) {
+        await tx.produto.updateMany({
+          where: { id: atualFoto.id, operacao_id: sessao.operacaoId },
+          data: fotoDoCiclo(atualFoto, imagemSegura(ref.imagem_url))
+        });
+      }
       const codigoVinculado = await aprenderCodigoBipado(tx, sessao.operacaoId, existente.id, codigoParaAprender);
+      // Custo estimado acompanha a comissão atual da marca (issue #43): produto que ela já
+      // tinha sem custo (ou com estimativa velha) ganha a estimativa ao ser usado do catálogo.
+      // Custo informado manualmente nunca é sobrescrito.
+      const atual = await tx.produto.findFirst({ where: { id: existente.id, operacao_id: sessao.operacaoId } });
+      if (atual && !ehCustoRealOuManual(atual.proveniencia_custo)) {
+        const percentual = percentualEfetivoMarca(marca);
+        if (percentual !== null) {
+          if (marca.percentual_padrao === null) {
+            await tx.marca.updateMany({ where: { id: marca.id, operacao_id: sessao.operacaoId }, data: { percentual_padrao: percentual } });
+          }
+          const { custoCentavos, provenienciaCusto } = Produto.calcularCusto(atual.preco_venda_centavos, { percentualDescontoMarca: percentual });
+          if (custoCentavos !== atual.custo_centavos || provenienciaCusto !== atual.proveniencia_custo) {
+            await tx.produto.updateMany({
+              where: { id: atual.id, operacao_id: sessao.operacaoId },
+              data: { custo_centavos: custoCentavos, proveniencia_custo: provenienciaCusto }
+            });
+          }
+        }
+      }
       const produto = await tx.produto.findFirst({
         where: { id: existente.id, operacao_id: sessao.operacaoId },
         include: { marca: true, itens_estoque: true, codigos: true }
@@ -324,6 +365,11 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       return { produto: produtoParaDTO(produto!), criado: false, codigoVinculado };
     }
 
+    const percentualNovo = percentualEfetivoMarca(marca);
+    if (marca.percentual_padrao === null && percentualNovo !== null) {
+      await tx.marca.updateMany({ where: { id: marca.id, operacao_id: sessao.operacaoId }, data: { percentual_padrao: percentualNovo } });
+      marca.percentual_padrao = percentualNovo;
+    }
     const dominio = new Produto({
       operacaoId: sessao.operacaoId,
       marcaId: marca.id,
@@ -332,7 +378,7 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
       codigoBarras: ref.codigo_barras,
       codigoRevista: ref.codigo_revista,
       precoVendaCentavos: ref.preco_sugerido_centavos,
-      percentualDescontoMarca: marca.percentual_padrao
+      percentualDescontoMarca: percentualNovo
     });
     const produto = await tx.produto.create({
       data: {
@@ -344,6 +390,7 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
         codigo_barras: dominio.codigoBarras,
         codigo_revista: dominio.codigoRevista,
         imagem_url: imagemSegura(ref.imagem_url),
+        imagem_origem: imagemSegura(ref.imagem_url) ? 'CATALOGO' : null,
         preco_venda_centavos: dominio.precoVendaCentavos,
         custo_centavos: dominio.custoCentavos,
         proveniencia_custo: dominio.provenienciaCusto,

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { classificarCodigo, normalizarTexto } from '@consultorasync/core';
+import { classificarCodigo, normalizarTexto, percentualSugeridoMarca } from '@consultorasync/core';
 import type { ProdutoDTO, MarcaDTO, CodigoProdutoDTO } from '../types/produto';
 
 interface ProdutoModalProps {
@@ -14,26 +14,8 @@ interface ProdutoModalProps {
   onAbrirGerenciadorMarcas?: () => void;
 }
 
-/** Reduz a foto no navegador antes de enviar: maior lado 600px, WebP/JPEG ~80%.
- *  Miniatura de produto fica em dezenas de KB — é o que mantém o storage gratuito. */
-async function reduzirFoto(arquivo: File): Promise<{ tipo: string; imagem_base64: string }> {
-  const bitmap = await createImageBitmap(arquivo);
-  const escala = Math.min(1, 600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * escala));
-  canvas.height = Math.max(1, Math.round(bitmap.height * escala));
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/webp', 0.8))
-    ?? await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.8));
-  if (!blob) throw new Error('Não foi possível preparar a foto. Tente outra imagem.');
-  const base64 = await new Promise<string>((resolve, reject) => {
-    const leitor = new FileReader();
-    leitor.onload = () => resolve(String(leitor.result).split(',')[1] ?? '');
-    leitor.onerror = reject;
-    leitor.readAsDataURL(blob);
-  });
-  return { tipo: blob.type, imagem_base64: base64 };
-}
+// Upload de foto própria custo zero (#29); foto do catálogo tem prioridade máxima.
+import { FotoUploadProduto } from './FotoUploadProduto';
 
 export function ProdutoModal({
   isOpen,
@@ -53,7 +35,7 @@ export function ProdutoModal({
   const [codigoRevista, setCodigoRevista] = useState('');
   const [imagemUrl, setImagemUrl] = useState<string | null>(null);
   const [imagemOrigem, setImagemOrigem] = useState<string | null>(null);
-  const [enviandoFoto, setEnviandoFoto] = useState(false);
+
   const [precoVendaReais, setPrecoVendaReais] = useState('');
   const [informarCustoManual, setInformarCustoManual] = useState(false);
   const [custoManualReais, setCustoManualReais] = useState('');
@@ -65,6 +47,9 @@ export function ProdutoModal({
   const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
 
   const [salvando, setSalvando] = useState(false);
+  const [buscandoFoto, setBuscandoFoto] = useState(false);
+  const [candidatasFoto, setCandidatasFoto] = useState<Array<{ url: string; miniatura_url: string | null; titulo: string | null }>>([]);
+  const [avisoFoto, setAvisoFoto] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   // Carrega marcas disponíveis
@@ -88,6 +73,8 @@ export function ProdutoModal({
     if (isOpen) {
       carregarMarcas();
       setErro(null);
+      setCandidatasFoto([]);
+      setAvisoFoto(null);
 
       if (produtoParaEditar) {
         setMarcaId(produtoParaEditar.marca_id || '');
@@ -140,6 +127,31 @@ export function ProdutoModal({
     if (marca) setMarcaId(marca.id);
   }, [isOpen, produtoParaEditar, marcas, dadosIniciais, marcaId]);
 
+  const buscarFotoNaWeb = async () => {
+    // Foto do catálogo tem prioridade: com foto, a busca nem é oferecida.
+    if (imagemUrl) return;
+    if (!nome.trim()) {
+      setAvisoFoto('Informe o nome do produto para buscar a foto.');
+      return;
+    }
+    setBuscandoFoto(true);
+    setAvisoFoto(null);
+    try {
+      const marcaNome = marcas.find((m) => m.id === marcaId)?.nome ?? '';
+      const params = new URLSearchParams({ nome: nome.trim(), marca: marcaNome, codigo_revista: codigoRevista.trim() });
+      const res = await fetch(`/api/produtos/busca-imagem?${params.toString()}`, {
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+      });
+      const dados = await res.json();
+      setCandidatasFoto(Array.isArray(dados.candidatas) ? dados.candidatas : []);
+      setAvisoFoto(dados.aviso ?? (dados.candidatas?.length ? 'Toque na foto certa para confirmar. Nenhuma foto é aplicada sem você escolher.' : null));
+    } catch {
+      setAvisoFoto('A busca de foto falhou agora. Tente de novo mais tarde.');
+    } finally {
+      setBuscandoFoto(false);
+    }
+  };
+
   if (!isOpen) return null;
 
   // Encontra a marca selecionada para pré-visualização de custo
@@ -166,26 +178,37 @@ export function ProdutoModal({
   const precoVendaCentavos = parseReaisParaCentavos(precoVendaReais);
   const custoManualCentavos = informarCustoManual ? parseReaisParaCentavos(custoManualReais) : null;
 
-  // Cálculo de custo em tempo real para feedback visual
+  // Cálculo de custo em tempo real: estimativa = preço x (1 - percentual da
+  // marca), com o percentual de referência se a marca ainda não tem um.
+  // Custo real de documento/manual nunca vira estimativa na tela.
+  const percentualEfetivo = marcaSelecionada
+    ? (marcaSelecionada.percentual_padrao ?? percentualSugeridoMarca(marcaSelecionada.nome))
+    : null;
+  const custoDocumento =
+    produtoParaEditar?.proveniencia_custo === 'INFORMADO' && produtoParaEditar.custo_centavos !== null
+      ? produtoParaEditar.custo_centavos
+      : null;
   let custoPreviewFormatado = 'Desconhecido';
   let badgeProveniencia = 'DESCONHECIDO';
-  let explicacaoCusto = 'Sem custo nem percentual associado. O custo será mantido como Desconhecido.';
+  let explicacaoCusto = !marcaSelecionada
+    ? 'Custo desconhecido: produto sem marca, então não há percentual para estimar o custo. Escolha a marca ou informe o custo manual — não será gravado como R$ 0,00.'
+    : percentualEfetivo === null
+      ? `Custo desconhecido: a marca ${marcaSelecionada.nome} está sem percentual definido, então não dá para estimar o custo. Defina o percentual da marca ou informe o custo manual — não será gravado como R$ 0,00.`
+      : 'Informe o preço de venda para estimar o custo pelo percentual da marca.';
 
   if (informarCustoManual && custoManualCentavos !== null && custoManualCentavos >= 0) {
-    custoPreviewFormatado = (custoManualCentavos / 100).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL'
-    });
+    custoPreviewFormatado = (custoManualCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     badgeProveniencia = 'INFORMADO_MANUAL';
-    explicacaoCusto = 'Custo fixado manualmente por você.';
-  } else if (!informarCustoManual && precoVendaCentavos && precoVendaCentavos > 0 && marcaSelecionada?.percentual_padrao !== null && marcaSelecionada?.percentual_padrao !== undefined) {
-    const custoCalc = Math.round(precoVendaCentavos * (1 - marcaSelecionada.percentual_padrao / 100));
-    custoPreviewFormatado = (custoCalc / 100).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL'
-    });
+    explicacaoCusto = 'Custo fixado manualmente por você; a estimativa da marca não sobrescreve.';
+  } else if (!informarCustoManual && custoDocumento !== null) {
+    custoPreviewFormatado = (custoDocumento / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    badgeProveniencia = 'INFORMADO';
+    explicacaoCusto = 'Custo real do documento da marca (NF-e/extrato); a estimativa não sobrescreve.';
+  } else if (!informarCustoManual && precoVendaCentavos && precoVendaCentavos > 0 && percentualEfetivo !== null && marcaSelecionada) {
+    const custoCalc = Math.round(precoVendaCentavos * (1 - percentualEfetivo / 100));
+    custoPreviewFormatado = (custoCalc / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     badgeProveniencia = 'ESTIMADO_PERCENTUAL';
-    explicacaoCusto = `Calculado com base no desconto de ${marcaSelecionada.percentual_padrao}% da marca ${marcaSelecionada.nome}.`;
+    explicacaoCusto = `Custo estimado pela sua comissão de ${String(percentualEfetivo).replace('.', ',')}% da marca ${marcaSelecionada.nome} sobre o preço de venda — ajuste informando o custo manual se pagou outro valor.`;
   }
 
   const cabecalhos = () => ({
@@ -195,6 +218,11 @@ export function ProdutoModal({
 
   const adicionarCodigo = async () => {
     if (!produtoParaEditar || !novoCodigo.trim()) return;
+    // EAN não se digita (#46): só entra por leitura, documento ou catálogo.
+    if (classificarCodigo(novoCodigo.trim()).tipo === 'BARRAS') {
+      setAvisoCodigo('Código de barras não se digita aqui: bipe a embalagem com a câmera para ele entrar lido.');
+      return;
+    }
     setMexendoCodigo(true);
     setAvisoCodigo(null);
     try {
@@ -258,6 +286,30 @@ export function ProdutoModal({
       return;
     }
 
+    // Foto do catálogo tem prioridade máxima (#29): não sai nem é trocada por
+    // foto da web ao salvar. Upload próprio removido apaga o arquivo e restaura
+    // a foto anterior; foto nova escolhida na web ganha origem WEB_NOME.
+    const fotoOriginalCatalogo = Boolean(
+      produtoParaEditar?.imagem_url && produtoParaEditar.imagem_origem !== 'UPLOAD' && produtoParaEditar.imagem_origem !== 'WEB_NOME'
+    );
+    if (fotoOriginalCatalogo && imagemUrl !== produtoParaEditar?.imagem_url) {
+      setErro('Foto do catálogo tem prioridade máxima e não é removida nem trocada por foto enviada ou da web. O envio só aparece quando o produto não tem foto.');
+      return;
+    }
+    let imagemUrlSalvar = imagemUrl;
+    let imagemOrigemSalvar = imagemUrl ? imagemOrigem : null;
+    if (imagemUrl && imagemOrigem !== 'UPLOAD' && imagemUrl !== produtoParaEditar?.imagem_url && imagemUrl !== dadosIniciais?.imagemUrl) {
+      imagemOrigemSalvar = 'WEB_NOME';
+    }
+    if (produtoParaEditar && !imagemUrl && imagemOrigem === 'UPLOAD') {
+      const resFoto = await fetch(`/api/produtos/${produtoParaEditar.id}/foto`, {
+        method: 'DELETE',
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+      }).catch(() => null);
+      const dadosFoto = resFoto?.ok ? await resFoto.json().catch(() => null) : null;
+      if (dadosFoto) { imagemUrlSalvar = dadosFoto.imagem_url; imagemOrigemSalvar = dadosFoto.imagem_origem; }
+    }
+
     setSalvando(true);
     setErro(null);
 
@@ -267,7 +319,8 @@ export function ProdutoModal({
       variante: variante.trim() ? variante.trim() : null,
       codigo_barras: codigoBarras.trim() ? codigoBarras.trim() : null,
       codigo_revista: codigoRevista.trim() ? codigoRevista.trim() : null,
-      imagem_url: imagemUrl,
+      imagem_url: imagemUrlSalvar,
+      imagem_origem: imagemOrigemSalvar,
       preco_venda_centavos: precoVendaCentavos
     };
 
@@ -346,73 +399,59 @@ export function ProdutoModal({
               {dadosIniciais.precoCentavos ? ' (o preço sugerido é o preço médio encontrado)' : ''}.
             </p>
           )}
-          <div className="flex items-center gap-3">
-            {imagemUrl && (
-              <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
-            )}
-            <div className="flex flex-col gap-1">
-              {produtoParaEditar && imagemUrl && imagemOrigem !== 'UPLOAD' ? (
-                <p className="text-meta text-ink-secondary">Foto do catálogo — o envio só aparece quando o produto não tem foto.</p>
-              ) : produtoParaEditar ? (
-                <label className="text-meta font-semibold text-brand-primary underline min-h-[36px] flex items-center cursor-pointer">
-                  {enviandoFoto ? 'Enviando foto…' : imagemUrl ? 'Trocar minha foto' : 'Enviar foto do produto'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    disabled={enviandoFoto}
-                    onChange={async (e) => {
-                      const arquivo = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!arquivo) return;
-                      setEnviandoFoto(true);
-                      setErro(null);
-                      try {
-                        const foto = await reduzirFoto(arquivo);
-                        const res = await fetch(`/api/produtos/${produtoParaEditar.id}/foto`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json', ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}) },
-                          body: JSON.stringify(foto)
-                        });
-                        const dados = await res.json().catch(() => null);
-                        if (!res.ok) throw new Error(dados?.detail ?? 'Não foi possível enviar a foto.');
-                        setImagemUrl(dados.imagem_url);
-                        setImagemOrigem(dados.imagem_origem);
-                      } catch (err) {
-                        setErro((err as Error).message);
-                      } finally {
-                        setEnviandoFoto(false);
-                      }
-                    }}
-                  />
-                </label>
-              ) : (
-                <p className="text-meta text-ink-secondary">Salve o produto para poder enviar a sua foto.</p>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-3">
+              {imagemUrl && (
+                <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
               )}
-              {imagemUrl && (!produtoParaEditar || imagemOrigem === 'UPLOAD') && (
-                <button
-                  type="button"
-                  className="text-meta font-semibold text-ink-secondary underline min-h-[36px] text-left"
-                  onClick={async () => {
-                    if (produtoParaEditar && imagemOrigem === 'UPLOAD') {
-                      const res = await fetch(`/api/produtos/${produtoParaEditar.id}/foto`, {
-                        method: 'DELETE',
-                        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
-                      });
-                      const dados = await res.json().catch(() => null);
-                      if (res.ok) { setImagemUrl(dados.imagem_url); setImagemOrigem(dados.imagem_origem); return; }
-                    }
-                    setImagemUrl(null);
-                    setImagemOrigem(null);
-                  }}
-                >
-                  Remover foto
-                </button>
-              )}
+              <div className="flex flex-col items-start gap-1">
+                {!imagemUrl && (
+                  <button type="button" disabled={buscandoFoto} onClick={() => void buscarFotoNaWeb()} className="text-meta font-bold text-brand-primary underline min-h-[36px] disabled:opacity-50">
+                    {buscandoFoto ? 'Buscando foto na web...' : 'Buscar foto na web'}
+                  </button>
+                )}
+                {imagemUrl && (
+                  <button type="button" onClick={() => { setImagemUrl(null); setAvisoFoto(null); }} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
+                    Remover foto
+                  </button>
+                )}
+              </div>
             </div>
+            {imagemUrl && !avisoFoto && (
+              <p className="text-meta text-ink-secondary">
+                Este produto já tem foto (do catálogo ou cadastrada), que tem prioridade — por isso a busca na web não aparece. Remova a foto se quiser buscar outra.
+              </p>
+            )}
+            {avisoFoto && <p className="text-meta text-ink-secondary">{avisoFoto}</p>}
+            {!imagemUrl && candidatasFoto.length > 0 && (
+              <div className="grid grid-cols-4 gap-2">
+                {candidatasFoto.map((c) => (
+                  <button
+                    key={c.url}
+                    type="button"
+                    title={c.titulo ?? 'Usar esta foto'}
+                    onClick={() => {
+                      setImagemUrl(c.url);
+                      setCandidatasFoto([]);
+                      setAvisoFoto('Foto escolhida. Salve o produto para confirmar.');
+                    }}
+                    className="rounded-md border border-border-hairline overflow-hidden bg-white min-h-[64px]"
+                  >
+                    <img src={c.miniatura_url ?? c.url} alt={c.titulo ?? 'Foto candidata'} referrerPolicy="no-referrer" loading="lazy" className="w-full h-16 object-contain" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {/* Marca com atalho para gerenciar */}
+          <FotoUploadProduto
+            produtoId={produtoParaEditar?.id ?? null}
+            imagemUrl={imagemUrl}
+            imagemOrigem={imagemOrigem}
+            sessionToken={sessionToken}
+            onFotoEnviada={(url, origem) => { setImagemUrl(url); setImagemOrigem(origem); setCandidatasFoto([]); setAvisoFoto(null); }}
+            onErro={setErro}
+          />
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-meta text-ink-secondary font-semibold">Marca do Produto</label>
@@ -471,20 +510,19 @@ export function ProdutoModal({
               <span className="text-[12px] text-ink-muted">Variantes não são agrupadas no estoque</span>
             </div>
 
-            <div>
-              <label className="block text-meta text-ink-secondary font-semibold mb-1">
-                Código de Barras (EAN / Opcional)
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="Ex: 7891234567890"
-                value={codigoBarras}
-                onChange={(e) => setCodigoBarras(e.target.value)}
-                className="w-full min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
-              />
-              <span className="text-[12px] text-ink-muted">O da embalagem, lido pela câmera</span>
-            </div>
+            {/* EAN não se digita (#46): só aparece, somente leitura, quando já veio
+                de leitura da câmera, documento ou catálogo. Sem EAN, sem campo. */}
+            {codigoBarras && (
+              <div>
+                <span className="block text-meta text-ink-secondary font-semibold mb-1">
+                  Código de Barras (EAN)
+                </span>
+                <p className="w-full min-h-touch-target px-3 flex items-center border border-border-hairline rounded-md bg-surface-base text-ink-primary text-body-md font-mono">
+                  {codigoBarras}
+                </p>
+                <span className="text-[12px] text-ink-muted">Lido da embalagem — não é editável aqui</span>
+              </div>
+            )}
 
             <div>
               <label htmlFor="codigo-revista" className="block text-meta text-ink-secondary font-semibold mb-1">
@@ -509,8 +547,8 @@ export function ProdutoModal({
               <div>
                 <span className="text-label-strong text-ink-primary font-bold">Códigos guardados deste produto</span>
                 <p className="text-meta text-ink-secondary">
-                  Todos os códigos que acham este produto ao bipar ou digitar. Guarde o da embalagem aqui
-                  mesmo que ele não esteja no catálogo da marca.
+                  Todos os códigos que acham este produto ao bipar ou digitar. O código de barras da
+                  embalagem entra bipando com a câmera — aqui só se digita código da revista ou interno.
                 </p>
               </div>
               {codigos.length === 0 ? (
@@ -543,7 +581,6 @@ export function ProdutoModal({
                   className="min-h-touch-target px-2 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md"
                 >
                   <option value="AUTO">Detectar sozinho</option>
-                  <option value="EAN">Embalagem (EAN)</option>
                   <option value="REVISTA">Revista</option>
                   <option value="SKU_MARCA">SKU da marca</option>
                   <option value="INTERNO">Interno</option>
@@ -552,7 +589,7 @@ export function ProdutoModal({
                   type="text"
                   value={novoCodigo}
                   onChange={(e) => setNovoCodigo(e.target.value)}
-                  placeholder="Digite o código da embalagem"
+                  placeholder="Digite o código da revista ou interno"
                   aria-label="Código novo do produto"
                   className="flex-1 min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
                 />
@@ -604,6 +641,7 @@ export function ProdutoModal({
               >
                 {badgeProveniencia === 'ESTIMADO_PERCENTUAL' && '📊 Estimado via Marca'}
                 {badgeProveniencia === 'INFORMADO_MANUAL' && '✍️ Informado Manual'}
+                {badgeProveniencia === 'INFORMADO' && '🧾 Custo do documento'}
                 {badgeProveniencia === 'DESCONHECIDO' && '❓ Custo Desconhecido'}
               </span>
             </div>

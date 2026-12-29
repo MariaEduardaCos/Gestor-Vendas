@@ -84,6 +84,45 @@ describe('MARCAS_CONHECIDAS', () => {
     expect(new Set(nomes).size).toBe(nomes.length);
     expect(MARCAS_CONHECIDAS.every((m) => m.percentualSugerido >= 0 && m.percentualSugerido <= 100)).toBe(true);
   });
+
+  it('#32: percentual de referência real por marca, não 30% genérico para todas', async () => {
+    const { percentualSugeridoMarca } = await import('../src/domain/catalogo.js');
+    expect(percentualSugeridoMarca('O Boticário')).toBe(15);
+    expect(percentualSugeridoMarca('Eudora')).toBe(20);
+    expect(percentualSugeridoMarca('Quem Disse, Berenice?')).toBe(15);
+    expect(percentualSugeridoMarca('O.U.i')).toBe(30);
+    expect(percentualSugeridoMarca('Jequiti')).toBe(30);
+    expect(percentualSugeridoMarca('Tupperware')).toBe(26.5);
+    expect(percentualSugeridoMarca('DeMillus')).toBe(24.9);
+    expect(new Set(MARCAS_CONHECIDAS.map((m) => m.percentualSugerido)).size).toBeGreaterThan(1);
+  });
+
+  it('#32: Natura/Avon por nível do Plano de Crescimento', async () => {
+    const { percentualSugeridoMarca, marcaConhecida } = await import('../src/domain/catalogo.js');
+    expect(marcaConhecida('natura')?.niveis?.map((n) => [n.nome, n.percentual])).toEqual([
+      ['Semente', 20],
+      ['Bronze', 30],
+      ['Prata', 30],
+      ['Ouro', 32],
+      ['Diamante', 35]
+    ]);
+    expect(percentualSugeridoMarca('Avon', 'Semente')).toBe(20);
+    expect(percentualSugeridoMarca('Avon', 'Bronze')).toBe(30);
+    expect(percentualSugeridoMarca('Avon', 'Prata')).toBe(35);
+    expect(percentualSugeridoMarca('Avon', 'Ouro')).toBe(38);
+    expect(percentualSugeridoMarca('avon', 'diamante')).toBe(38);
+    // Sem nível informado, vale o inicial; nível desconhecido não inventa percentual.
+    expect(percentualSugeridoMarca('Natura')).toBe(20);
+    expect(percentualSugeridoMarca('Natura', 'Platina')).toBe(20);
+  });
+
+  it('#32: Mary Kay e Hinode marcados como referência a confirmar; marca desconhecida sem sugestão', async () => {
+    const { marcaConhecida, percentualSugeridoMarca } = await import('../src/domain/catalogo.js');
+    expect(marcaConhecida('Mary Kay')).toMatchObject({ percentualSugerido: 40, referenciaAConfirmar: true });
+    expect(marcaConhecida('Hinode')).toMatchObject({ percentualSugerido: 30, referenciaAConfirmar: true });
+    expect(percentualSugeridoMarca('Marca Inventada')).toBeNull();
+    expect(MARCAS_CONHECIDAS.every((m) => m.fonte.length > 0)).toBe(true);
+  });
 });
 
 describe('chaveProdutoCatalogo', () => {

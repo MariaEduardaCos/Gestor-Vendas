@@ -12,6 +12,7 @@ import {
 } from '@consultorasync/core';
 import { garantirSaidaSemVencidos, sincronizarLotes } from '../services/lotes-estoque.js';
 import { recalcularStatusEncomendas } from '../services/encomenda-status.js';
+import { ehCustoRealOuManual, estimarCusto } from '../services/custo-produto.js';
 
 interface ItemVendaInput {
   produto_id: string;
@@ -127,7 +128,8 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
 
             // Busca produto na mesma operação
             const produto = await tx.produto.findUnique({
-              where: { id: itemInput.produto_id.trim() }
+              where: { id: itemInput.produto_id.trim() },
+              include: { marca: true }
             });
 
             if (!produto) {
@@ -228,8 +230,21 @@ export const vendasRoutes: FastifyPluginAsync = async (fastify) => {
               ? itemInput.preco_unitario_centavos
               : produto.preco_venda_centavos;
 
-            const custoUnitario = produto.custo_centavos ?? null;
-            const origemCusto = produto.proveniencia_custo ?? 'DESCONHECIDO';
+            // Reserva/venda de produto ainda sem custo: estima pelo percentual
+            // da marca sobre o preço da venda e grava no produto.
+            let custoUnitario = produto.custo_centavos ?? null;
+            let origemCusto = produto.proveniencia_custo ?? 'DESCONHECIDO';
+            if (custoUnitario === null && !ehCustoRealOuManual(origemCusto)) {
+              const estimativa = estimarCusto(precoUnitario, produto.marca);
+              if (estimativa) {
+                custoUnitario = estimativa.custo_centavos;
+                origemCusto = estimativa.proveniencia_custo;
+                await tx.produto.updateMany({
+                  where: { id: produto.id, operacao_id: session.operacaoId, custo_centavos: null },
+                  data: { custo_centavos: estimativa.custo_centavos, proveniencia_custo: estimativa.proveniencia_custo }
+                });
+              }
+            }
 
             valorTotalCentavos += quantidade * precoUnitario;
 

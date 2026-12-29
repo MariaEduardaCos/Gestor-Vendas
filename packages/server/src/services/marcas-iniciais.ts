@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { gerarUuidV7, normalizarTexto } from '@consultorasync/core';
+import { gerarUuidV7, normalizarTexto, percentualSugeridoMarca } from '@consultorasync/core';
 
 export interface MarcaInicialDisponivel {
   marca: string;
@@ -29,7 +29,8 @@ export async function marcasIniciaisDisponiveis(db: PrismaClient): Promise<Marca
 /**
  * Cadastra na conta nova as marcas escolhidas que têm catálogo oficial. Nenhum produto é
  * copiado: o catálogo da campanha aparece como sugestão (catálogo virtual) e o produto só
- * entra na conta quando ela o usa. Devolve os nomes das marcas criadas.
+ * entra na conta quando ela o usa. O percentual entra com o de referência inicial da marca
+ * (issue #32), editável depois na tela de marcas. Devolve os nomes das marcas criadas.
  */
 export async function criarMarcasIniciais(db: PrismaClient, operacaoId: string, marcasEscolhidas: string[]): Promise<string[]> {
   const disponiveis = new Map((await marcasIniciaisDisponiveis(db)).map((m) => [normalizarTexto(m.marca), m.marca]));
@@ -37,7 +38,9 @@ export async function criarMarcasIniciais(db: PrismaClient, operacaoId: string, 
     .map((chave) => disponiveis.get(chave))
     .filter((nome): nome is string => !!nome);
   if (nomes.length > 0) {
-    await db.marca.createMany({ data: nomes.map((nome) => ({ id: gerarUuidV7(), operacao_id: operacaoId, nome })) });
+    await db.marca.createMany({
+      data: nomes.map((nome) => ({ id: gerarUuidV7(), operacao_id: operacaoId, nome, percentual_padrao: percentualSugeridoMarca(nome) }))
+    });
   }
   return nomes;
 }

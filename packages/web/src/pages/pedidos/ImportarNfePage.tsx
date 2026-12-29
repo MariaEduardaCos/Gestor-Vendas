@@ -34,6 +34,10 @@ interface ItemPrevia {
   sugestao_confianca: 'ALTA' | 'MEDIA' | null;
   sugestao_motivo: 'EAN' | 'CODIGO_PRODUTO' | 'NOME' | null;
   preco_venda_sugerido_centavos: number;
+  brinde?: boolean;
+  custo_estimado_centavos?: number | null;
+  custo_estimado_percentual?: number | null;
+  aviso_custo?: string | null;
   encomendas_aguardando: number;
 }
 
@@ -85,6 +89,9 @@ interface ConfirmacaoResposta {
   codigos_aprendidos: number;
   itens_vinculados_clientes: number;
   boletos_criados: number;
+  itens_custo_estimado?: number;
+  itens_sem_custo?: number;
+  aviso_custo?: string | null;
 }
 
 export function ImportarNfePage() {
@@ -171,6 +178,7 @@ export function ImportarNfePage() {
           ean: it.ean,
           quantidade: it.quantidade,
           custo_real_unitario_centavos: it.custo_real_unitario_centavos,
+          brinde: it.brinde ?? false,
           preco_venda_centavos: produtoId ? null : precoVendaCentavos,
           produto_id: produtoId
         };
@@ -191,10 +199,10 @@ export function ImportarNfePage() {
 
       notificarAlteracao();
       if (resp.ja_importada) {
-        acoes.avisar('Esta NF-e já havia sido importada. Abrindo a conferência da caixa existente.');
+        acoes.avisar('Esta NF-e já havia sido importada e já entrou no estoque.');
       } else {
         const partes = [
-          'NF-e importada com custo real',
+          'NF-e importada com custo real e já no estoque',
           resp.produtos_criados > 0 ? `${resp.produtos_criados} produto(s) novo(s)` : null,
           resp.codigos_aprendidos > 0 ? `${resp.codigos_aprendidos} código(s) aprendido(s)` : null,
           resp.boletos_criados > 0 ? `${resp.boletos_criados} boleto(s) criado(s)` : null
@@ -202,7 +210,7 @@ export function ImportarNfePage() {
         acoes.avisar(`${partes.join(' · ')}.`);
       }
 
-      navigate(`/pedidos/${resp.compra_id}/conferencia`);
+      navigate('/estoque');
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível concluir a importação da NF-e.');
     } finally {
@@ -227,7 +235,7 @@ export function ImportarNfePage() {
           <div>
             <h1 className="text-display font-bold text-ink-primary">Importar NF-e da marca</h1>
             <p className="text-body-md text-ink-secondary mt-0.5">
-              Lê o PDF (DANFE) ou XML da nota para gravar custo real (com frete rateado), aprender códigos e pré-preencher a conferência da caixa.
+              Lê o PDF (DANFE) ou XML da nota para gravar custo real (com frete rateado), aprender códigos e dar entrada direto no estoque, sem conferência de caixa. Se algo vier diferente, registre a divergência no pedido.
             </p>
           </div>
           {previa && (
@@ -312,9 +320,9 @@ export function ImportarNfePage() {
                 </div>
               </div>
               {previa.compra_existente_id && (
-                <Button onClick={() => navigate(`/pedidos/${previa.compra_existente_id}/conferencia`)}>
+                <Button onClick={() => navigate('/estoque')}>
                   <PackageCheck className="h-4 w-4" />
-                  Abrir conferência existente
+                  Ver no estoque
                 </Button>
               )}
             </div>
@@ -380,10 +388,17 @@ export function ImportarNfePage() {
                         </div>
 
                         <div className="text-left sm:text-right shrink-0">
-                          <p className="text-meta text-ink-muted">Custo real unitário</p>
-                          <p className="text-title-md font-bold tabular-nums text-ink-primary">
-                            {formatarReais(it.custo_real_unitario_centavos)}
+                          <p className="text-meta text-ink-muted">
+                            {it.custo_real_unitario_centavos > 0 ? 'Custo real unitário' : 'Sem custo real no documento'}
                           </p>
+                          <p className="text-title-md font-bold tabular-nums text-ink-primary">
+                            {it.custo_real_unitario_centavos > 0
+                              ? formatarReais(it.custo_real_unitario_centavos)
+                              : it.custo_estimado_centavos != null
+                                ? `${formatarReais(it.custo_estimado_centavos)} (estimado${it.custo_estimado_percentual != null ? `, comissão de ${String(it.custo_estimado_percentual).replace('.', ',')}%` : ''})`
+                                : 'Custo desconhecido'}
+                          </p>
+                          {it.aviso_custo && <p className="text-meta text-status-alert max-w-xs">{it.aviso_custo}</p>}
                           {it.frete_rateado_centavos > 0 && (
                             <p className="text-meta text-ink-muted tabular-nums">
                               inclui {formatarReais(it.frete_rateado_centavos)} de frete
@@ -528,7 +543,7 @@ export function ImportarNfePage() {
                 onClick={() => void confirmarImportacao()}
               >
                 <PackageCheck className="h-5 w-5" />
-                {confirmando ? 'Importando NF-e...' : 'Confirmar e abrir conferência'}
+                {confirmando ? 'Importando NF-e...' : 'Confirmar e dar entrada no estoque'}
               </Button>
             </aside>
           </div>

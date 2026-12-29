@@ -7,6 +7,7 @@ import {
   quantidadeAindaPedivel
 } from '@consultorasync/core';
 import { recalcularStatusEncomendas } from '../../services/encomenda-status.js';
+import { estimarCusto } from '../../services/custo-produto.js';
 import {
   type CriarCompraBody,
   comprometidoPorItemConta,
@@ -361,9 +362,14 @@ export const comprasCriarRoutes: FastifyPluginAsync = async (fastify) => {
         } else if (produto.custo_centavos !== null && produto.custo_centavos !== undefined) {
           custoUnitarioCentavos = produto.custo_centavos;
           origemCusto = (produto.proveniencia_custo as any) || 'TABELA_ORIGINAL';
-        } else if (marca.percentual_padrao !== null && marca.percentual_padrao !== undefined) {
-          custoUnitarioCentavos = Math.round(produto.preco_venda_centavos * (1 - marca.percentual_padrao / 100));
-          origemCusto = 'ESTIMADO_PERCENTUAL';
+        } else {
+          // Sem custo gravado: estima pelo percentual efetivo da marca
+          // (referência dela se ainda sem percentual); sem percentual, desconhecido.
+          const estimativa = estimarCusto(produto.preco_venda_centavos, marca);
+          if (estimativa) {
+            custoUnitarioCentavos = estimativa.custo_centavos;
+            origemCusto = estimativa.proveniencia_custo;
+          }
         }
 
         itensProcessados.push({
@@ -486,6 +492,16 @@ export const comprasCriarRoutes: FastifyPluginAsync = async (fastify) => {
             })
           )
         );
+
+        // Produto que ainda não tinha custo ganha a estimativa usada nesta compra.
+        for (const item of itensProcessados) {
+          if (item.origem_custo === 'ESTIMADO_PERCENTUAL' && item.custo_unitario_centavos !== null) {
+            await tx.produto.updateMany({
+              where: { id: item.produto_id, operacao_id: session.operacaoId, custo_centavos: null },
+              data: { custo_centavos: item.custo_unitario_centavos, proveniencia_custo: 'ESTIMADO_PERCENTUAL' }
+            });
+          }
+        }
 
         // Registro de Auditoria nominal (NFR-003, AD-1)
         await tx.registroAuditoria.create({
