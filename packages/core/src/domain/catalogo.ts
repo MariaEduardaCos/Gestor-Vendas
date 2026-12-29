@@ -55,6 +55,7 @@ export const MARCAS_CONHECIDAS: ReadonlyArray<{ nome: string; percentualSugerido
   { nome: 'O Boticário', percentualSugerido: 30 },
   { nome: 'Eudora', percentualSugerido: 30 },
   { nome: 'Quem Disse, Berenice?', percentualSugerido: 30 },
+  { nome: 'O.U.i Paris', percentualSugerido: 30 },
   { nome: 'Jequiti', percentualSugerido: 30 },
   { nome: 'Mary Kay', percentualSugerido: 30 },
   { nome: 'Hinode', percentualSugerido: 30 },

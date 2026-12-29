@@ -23,4 +23,11 @@ describe('issue #15: foto do produto com placeholder digno', () => {
     expect(html).toContain('https://exemplo.invalid/foto.png');
     expect(html).toContain('loading="lazy"');
   });
+
+  it('foto ganha destaque: zoom leve recortando o fundo excessivo, sem cortar o produto', () => {
+    const html = renderToStaticMarkup(<FotoProduto url="https://exemplo.invalid/foto.png" nome="Hidratante" />);
+    expect(html).toContain('overflow-hidden');
+    expect(html).toContain('object-contain');
+    expect(html).toContain('scale-[1.18]');
+  });
 });

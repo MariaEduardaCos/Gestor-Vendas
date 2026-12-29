@@ -5,10 +5,22 @@ import type { PrismaClient } from '@prisma/client';
 import { chaveProdutoCatalogo, normalizarTexto, type LinhaCatalogo } from '@consultorasync/core';
 import { carregarCatalogoOficial } from './catalogo-oficial.js';
 
-/** Listas oficiais guardadas no repositório, com o nome da campanha que aparece nas telas. */
-const ARQUIVOS = [
+/**
+ * Listas oficiais guardadas no repositório, com o nome da campanha que aparece
+ * nas telas. A ordem importa: arquivos antigos primeiro, para produto que saiu
+ * do ciclo novo continuar existindo como referência de ciclo anterior; o ciclo
+ * novo é carregado depois e vira a campanha atual da marca.
+ */
+const ARQUIVOS: Array<{ arquivo: string; ciclo: string; ciclosPorMarca?: Record<string, string> }> = [
   { arquivo: 'boticario-2026-11-loja-digital.json', ciclo: 'Novembro/2026 (loja digital)' },
-  { arquivo: 'natura-2026-11-site.json', ciclo: 'Novembro/2026 (site Natura)' }
+  { arquivo: 'natura-2026-11-site.json', ciclo: 'Novembro/2026 (site Natura)' },
+  {
+    arquivo: 'grupo-boticario-2026-12-29.json',
+    ciclo: 'Dezembro/2026 (loja digital)',
+    ciclosPorMarca: { 'O Boticário': 'Ciclo 01/2027 (revista)' }
+  },
+  { arquivo: 'natura-avon-2026-12-29.json', ciclo: 'Dezembro/2026 (loja oficial)' },
+  { arquivo: 'outras-marcas-2026-12-29.json', ciclo: 'Dezembro/2026 (loja oficial, sem ciclo)' }
 ];
 
 interface ItemArquivo extends LinhaCatalogo {
@@ -16,18 +28,17 @@ interface ItemArquivo extends LinhaCatalogo {
 }
 
 /**
- * Num banco novo (ex.: o primeiro deploy), carrega os catálogos oficiais que estão no repositório.
- * Não faz nada se já existir produto oficial com ordem de vitrine: nunca sobrescreve cargas feitas depois.
+ * Carrega os catálogos oficiais do repositório: num banco novo (primeiro deploy)
+ * entram todos; num banco já carregado, entra só o ciclo que a marca ainda não
+ * tem, para a atualização de catálogo chegar também a quem já usa o sistema.
+ * A carga oficial preserva códigos/foto aprendidos (coalesce) e nunca apaga
+ * produto que saiu do ciclo — ele fica como referência do ciclo anterior.
  */
 export async function carregarCatalogosIniciais(db: PrismaClient, log: (msg: string) => void): Promise<void> {
-  // Já carregado (com a ordem da vitrine) → nada a fazer. Bancos carregados antes da coluna
-  // "posicao" passam pela carga de novo, que só atualiza os produtos e preenche a ordem.
-  if ((await db.produtoReferencia.count({ where: { origem: 'OFICIAL', posicao: { not: null } } })) > 0) return;
-
   const pasta = process.env.CATALOGOS_DIR ||
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../analise-replica/catalogos');
 
-  for (const { arquivo, ciclo } of ARQUIVOS) {
+  for (const { arquivo, ciclo, ciclosPorMarca } of ARQUIVOS) {
     const caminho = path.join(pasta, arquivo);
     if (!existsSync(caminho)) {
       log(`Catálogo inicial não encontrado: ${caminho}`);
@@ -42,12 +53,19 @@ export async function carregarCatalogosIniciais(db: PrismaClient, log: (msg: str
       porMarca.set(item.marca, linhas);
     }
     for (const [marca, linhas] of porMarca) {
+      const cicloMarca = ciclosPorMarca?.[marca] ?? ciclo;
+      // Ciclo já carregado para esta marca → nada a fazer (não sobrescreve
+      // cargas manuais feitas depois com o mesmo nome de ciclo).
+      const jaCarregado = await db.produtoReferencia.count({
+        where: { marca_chave: normalizarTexto(marca), origem: 'OFICIAL', ciclo: cicloMarca, posicao: { not: null } }
+      });
+      if (jaCarregado > 0) continue;
       // Retry com espera crescente: banco ainda subindo no primeiro deploy não
       // pode deixar a tela sem catálogo em silêncio (issue #4).
       let ultimoErro: unknown;
       for (let tentativa = 1; tentativa <= 3; tentativa++) {
         try {
-          const r = await carregarCatalogoOficial(db, marca, ciclo, [...linhas.values()]);
+          const r = await carregarCatalogoOficial(db, marca, cicloMarca, [...linhas.values()]);
           log(`Catálogo inicial: ${r.marca} · ${r.ciclo}: ${r.total} produtos`);
           ultimoErro = undefined;
           break;

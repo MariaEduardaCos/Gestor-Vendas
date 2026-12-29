@@ -34,12 +34,18 @@ export async function acharReferenciaExistente(
     },
     orderBy: [{ atualizado_em: 'desc' }, { id: 'asc' }]
   });
-  if (candidatas.length === 0) return null;
+  // Código da revista diferente é outro produto (variante), mesmo com o mesmo
+  // EAN na fonte: casar pelo EAN aqui fundiria variantes e perderia uma delas
+  // (aconteceu com Mary Kay/Hinode, cujas lojas repetem EAN entre variantes).
+  const compativeis = candidatas.filter(
+    (r) => !linha.codigoRevista || !r.codigo_revista || r.codigo_revista === linha.codigoRevista
+  );
+  if (compativeis.length === 0) return null;
   // Prefere quem casa pelo código da revista (identidade da campanha), depois pelo EAN.
   return (
-    candidatas.find((r) => linha.codigoRevista && r.codigo_revista === linha.codigoRevista) ??
-    candidatas.find((r) => linha.codigoBarras && r.codigo_barras && variantesCodigoBarras(linha.codigoBarras).includes(r.codigo_barras)) ??
-    candidatas[0]
+    compativeis.find((r) => linha.codigoRevista && r.codigo_revista === linha.codigoRevista) ??
+    compativeis.find((r) => linha.codigoBarras && r.codigo_barras && variantesCodigoBarras(linha.codigoBarras).includes(r.codigo_barras)) ??
+    compativeis[0]
   );
 }
 
