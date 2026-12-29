@@ -42,6 +42,9 @@ export function ProdutoModal({
   const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
 
   const [salvando, setSalvando] = useState(false);
+  const [buscandoFoto, setBuscandoFoto] = useState(false);
+  const [candidatasFoto, setCandidatasFoto] = useState<Array<{ url: string; miniatura_url: string | null; titulo: string | null }>>([]);
+  const [avisoFoto, setAvisoFoto] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   // Carrega marcas disponíveis
@@ -65,6 +68,8 @@ export function ProdutoModal({
     if (isOpen) {
       carregarMarcas();
       setErro(null);
+      setCandidatasFoto([]);
+      setAvisoFoto(null);
 
       if (produtoParaEditar) {
         setMarcaId(produtoParaEditar.marca_id || '');
@@ -115,6 +120,31 @@ export function ProdutoModal({
     const marca = marcas.find((m) => normalizarTexto(m.nome) === alvo);
     if (marca) setMarcaId(marca.id);
   }, [isOpen, produtoParaEditar, marcas, dadosIniciais, marcaId]);
+
+  const buscarFotoNaWeb = async () => {
+    // Foto do catálogo tem prioridade: com foto, a busca nem é oferecida.
+    if (imagemUrl) return;
+    if (!nome.trim()) {
+      setAvisoFoto('Informe o nome do produto para buscar a foto.');
+      return;
+    }
+    setBuscandoFoto(true);
+    setAvisoFoto(null);
+    try {
+      const marcaNome = marcas.find((m) => m.id === marcaId)?.nome ?? '';
+      const params = new URLSearchParams({ nome: nome.trim(), marca: marcaNome, codigo_revista: codigoRevista.trim() });
+      const res = await fetch(`/api/produtos/busca-imagem?${params.toString()}`, {
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}
+      });
+      const dados = await res.json();
+      setCandidatasFoto(Array.isArray(dados.candidatas) ? dados.candidatas : []);
+      setAvisoFoto(dados.aviso ?? (dados.candidatas?.length ? 'Toque na foto certa para confirmar. Nenhuma foto é aplicada sem você escolher.' : null));
+    } catch {
+      setAvisoFoto('A busca de foto falhou agora. Tente de novo mais tarde.');
+    } finally {
+      setBuscandoFoto(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -182,6 +212,11 @@ export function ProdutoModal({
 
   const adicionarCodigo = async () => {
     if (!produtoParaEditar || !novoCodigo.trim()) return;
+    // EAN não se digita (#46): só entra por leitura, documento ou catálogo.
+    if (classificarCodigo(novoCodigo.trim()).tipo === 'BARRAS') {
+      setAvisoCodigo('Código de barras não se digita aqui: bipe a embalagem com a câmera para ele entrar lido.');
+      return;
+    }
     setMexendoCodigo(true);
     setAvisoCodigo(null);
     try {
@@ -333,14 +368,50 @@ export function ProdutoModal({
               {dadosIniciais.precoCentavos ? ' (o preço sugerido é o preço médio encontrado)' : ''}.
             </p>
           )}
-          {imagemUrl && (
+          <div className="flex flex-col gap-2">
             <div className="flex items-center gap-3">
-              <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
-              <button type="button" onClick={() => setImagemUrl(null)} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
-                Remover foto
-              </button>
+              {imagemUrl && (
+                <img src={imagemUrl} alt="Foto do produto" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-contain bg-white border border-border-hairline" />
+              )}
+              <div className="flex flex-col items-start gap-1">
+                {!imagemUrl && (
+                  <button type="button" disabled={buscandoFoto} onClick={() => void buscarFotoNaWeb()} className="text-meta font-bold text-brand-primary underline min-h-[36px] disabled:opacity-50">
+                    {buscandoFoto ? 'Buscando foto na web...' : 'Buscar foto na web'}
+                  </button>
+                )}
+                {imagemUrl && (
+                  <button type="button" onClick={() => { setImagemUrl(null); setAvisoFoto(null); }} className="text-meta font-semibold text-ink-secondary underline min-h-[36px]">
+                    Remover foto
+                  </button>
+                )}
+              </div>
             </div>
-          )}
+            {imagemUrl && !avisoFoto && (
+              <p className="text-meta text-ink-secondary">
+                Este produto já tem foto (do catálogo ou cadastrada), que tem prioridade — por isso a busca na web não aparece. Remova a foto se quiser buscar outra.
+              </p>
+            )}
+            {avisoFoto && <p className="text-meta text-ink-secondary">{avisoFoto}</p>}
+            {!imagemUrl && candidatasFoto.length > 0 && (
+              <div className="grid grid-cols-4 gap-2">
+                {candidatasFoto.map((c) => (
+                  <button
+                    key={c.url}
+                    type="button"
+                    title={c.titulo ?? 'Usar esta foto'}
+                    onClick={() => {
+                      setImagemUrl(c.url);
+                      setCandidatasFoto([]);
+                      setAvisoFoto('Foto escolhida. Salve o produto para confirmar.');
+                    }}
+                    className="rounded-md border border-border-hairline overflow-hidden bg-white min-h-[64px]"
+                  >
+                    <img src={c.miniatura_url ?? c.url} alt={c.titulo ?? 'Foto candidata'} referrerPolicy="no-referrer" loading="lazy" className="w-full h-16 object-contain" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {/* Marca com atalho para gerenciar */}
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -400,20 +471,19 @@ export function ProdutoModal({
               <span className="text-[12px] text-ink-muted">Variantes não são agrupadas no estoque</span>
             </div>
 
-            <div>
-              <label className="block text-meta text-ink-secondary font-semibold mb-1">
-                Código de Barras (EAN / Opcional)
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="Ex: 7891234567890"
-                value={codigoBarras}
-                onChange={(e) => setCodigoBarras(e.target.value)}
-                className="w-full min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
-              />
-              <span className="text-[12px] text-ink-muted">O da embalagem, lido pela câmera</span>
-            </div>
+            {/* EAN não se digita (#46): só aparece, somente leitura, quando já veio
+                de leitura da câmera, documento ou catálogo. Sem EAN, sem campo. */}
+            {codigoBarras && (
+              <div>
+                <span className="block text-meta text-ink-secondary font-semibold mb-1">
+                  Código de Barras (EAN)
+                </span>
+                <p className="w-full min-h-touch-target px-3 flex items-center border border-border-hairline rounded-md bg-surface-base text-ink-primary text-body-md font-mono">
+                  {codigoBarras}
+                </p>
+                <span className="text-[12px] text-ink-muted">Lido da embalagem — não é editável aqui</span>
+              </div>
+            )}
 
             <div>
               <label htmlFor="codigo-revista" className="block text-meta text-ink-secondary font-semibold mb-1">
@@ -438,8 +508,8 @@ export function ProdutoModal({
               <div>
                 <span className="text-label-strong text-ink-primary font-bold">Códigos guardados deste produto</span>
                 <p className="text-meta text-ink-secondary">
-                  Todos os códigos que acham este produto ao bipar ou digitar. Guarde o da embalagem aqui
-                  mesmo que ele não esteja no catálogo da marca.
+                  Todos os códigos que acham este produto ao bipar ou digitar. O código de barras da
+                  embalagem entra bipando com a câmera — aqui só se digita código da revista ou interno.
                 </p>
               </div>
               {codigos.length === 0 ? (
@@ -472,7 +542,6 @@ export function ProdutoModal({
                   className="min-h-touch-target px-2 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md"
                 >
                   <option value="AUTO">Detectar sozinho</option>
-                  <option value="EAN">Embalagem (EAN)</option>
                   <option value="REVISTA">Revista</option>
                   <option value="SKU_MARCA">SKU da marca</option>
                   <option value="INTERNO">Interno</option>
@@ -481,7 +550,7 @@ export function ProdutoModal({
                   type="text"
                   value={novoCodigo}
                   onChange={(e) => setNovoCodigo(e.target.value)}
-                  placeholder="Digite o código da embalagem"
+                  placeholder="Digite o código da revista ou interno"
                   aria-label="Código novo do produto"
                   className="flex-1 min-h-touch-target px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
                 />

@@ -24,6 +24,7 @@ import type { PrismaClient } from '@prisma/client';
 import { infoCiclo } from '../services/produto-dto.js';
 import { ehCustoRealOuManual, infoCustoProduto, percentualEfetivoMarca } from '../services/custo-produto.js';
 import { lerPaginacao } from '../lib/validacao.js';
+import { buscarImagensProduto, validarImagemConfirmada } from '../services/busca-imagem-web.js';
 
 /** Limite diário de pesquisas online novas por operação (as fontes gratuitas têm cota pequena). */
 const LIMITE_PESQUISAS_DIA = 40;
@@ -577,6 +578,65 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         if (e instanceof ErroCodigoProduto) return problemaCodigo(reply, e);
         throw e;
       }
+    }
+  );
+
+  // GET /api/produtos/busca-imagem?nome=&marca=&codigo_revista= - Candidatas de foto (issues #30/#45).
+  // Nada é aplicado aqui: a revendedora confirma a foto na tela.
+  fastify.get<{ Querystring: { nome?: string; marca?: string; codigo_revista?: string } }>(
+    '/api/produtos/busca-imagem',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const resultado = await buscarImagensProduto(request.query.nome ?? '', request.query.marca ?? null, undefined, request.query.codigo_revista ?? null);
+      return reply.status(200).send(resultado);
+    }
+  );
+
+  // POST /api/produtos/:id/foto-web - Grava a foto confirmada pela revendedora.
+  fastify.post<{ Params: { id: string }; Body: { url?: string } }>(
+    '/api/produtos/:id/foto-web',
+    { preHandler: fastify.requireSession },
+    async (request, reply) => {
+      const session = request.session!;
+      const produto = await request.tenantPrisma.produto.findUnique({ where: { id: request.params.id } });
+      if (!produto) {
+        return reply.status(404).type('application/problem+json').send(
+          createProblemDetails(404, 'NOT_FOUND', 'Produto Não Encontrado', 'O produto solicitado não existe ou não pertence a esta operação.')
+        );
+      }
+      // Foto do catálogo (ou já cadastrada) tem prioridade máxima (29/12/2026):
+      // a busca na web só entra quando o produto não tem foto nenhuma.
+      if (produto.imagem_url?.trim()) {
+        return reply.status(409).type('application/problem+json').send(
+          createProblemDetails(
+            409,
+            'FOTO_CATALOGO_PRIORITARIA',
+            'Produto Já Tem Foto',
+            'Este produto já tem foto (do catálogo ou cadastrada), que tem prioridade. A foto da web só é usada quando o produto não tem foto; remova a foto atual antes, se quiser trocar.'
+          )
+        );
+      }
+      const validacao = await validarImagemConfirmada(request.body?.url ?? '');
+      if (!validacao.ok) {
+        return reply.status(400).type('application/problem+json').send(
+          createProblemDetails(400, 'FOTO_INVALIDA', 'Foto Inválida', validacao.motivo)
+        );
+      }
+      const atualizado = await request.tenantPrisma.produto.update({
+        where: { id: produto.id },
+        data: { imagem_url: validacao.url }
+      });
+      await request.tenantPrisma.registroAuditoria.create({
+        data: {
+          id: gerarUuidV7(),
+          operacao_id: session.operacaoId,
+          operador_id: session.operadorId,
+          operador_nome: session.operadorNome,
+          acao: 'FOTO_WEB_CONFIRMADA',
+          detalhes: `Foto da web confirmada para "${produto.nome}".`
+        }
+      });
+      return reply.status(200).send({ id: atualizado.id, imagem_url: atualizado.imagem_url });
     }
   );
 
