@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { apiFetch } from '../lib/api';
 import type { MarcaDTO } from '../types/produto';
+import { percentualSugeridoMarca } from '@consultorasync/core';
 
 interface MarcasModalProps {
   isOpen: boolean;
@@ -22,6 +23,8 @@ export function MarcasModal({
   // Formulário de nova marca
   const [nome, setNome] = useState('');
   const [percentual, setPercentual] = useState('');
+  // Ajuste manual dela nunca é sobrescrito pela sugestão de referência (issue #32).
+  const [percentualAjustado, setPercentualAjustado] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
   // Edição em linha
@@ -47,6 +50,7 @@ export function MarcasModal({
       carregarMarcas();
       setNome('');
       setPercentual('');
+      setPercentualAjustado(false);
       setMarcaEditandoId(null);
     }
   }, [isOpen]);
@@ -73,6 +77,7 @@ export function MarcasModal({
 
       setNome('');
       setPercentual('');
+      setPercentualAjustado(false);
       await carregarMarcas();
       onMarcasAtualizadas?.();
     } catch (err: any) {
@@ -130,9 +135,9 @@ export function MarcasModal({
         {/* Cabeçalho */}
         <div className="p-4 border-b border-border-hairline flex items-center justify-between bg-surface-sunken">
           <div>
-            <h2 className="text-title-lg font-bold text-ink-primary">Marcas & Percentuais</h2>
+            <h2 className="text-title-lg font-bold text-ink-primary">Gerenciar marcas</h2>
             <p className="text-meta text-ink-secondary">
-              Defina o desconto padrão das suas marcas para cálculo automático de custo.
+              Adicione ou remova as marcas que você vende e ajuste a comissão de cada uma. O catálogo entra sozinho, sem carregar à mão.
             </p>
           </div>
           <button
@@ -165,7 +170,14 @@ export function MarcasModal({
                   type="text"
                   placeholder="Ex: Natura, Avon, Boticário"
                   value={nome}
-                  onChange={(e) => setNome(e.target.value)}
+                  onChange={(e) => {
+                    setNome(e.target.value);
+                    // Marca conhecida já vem com o percentual de referência dela (issue #32).
+                    if (!percentualAjustado) {
+                      const sugerido = percentualSugeridoMarca(e.target.value);
+                      setPercentual(sugerido !== null ? String(sugerido) : '');
+                    }
+                  }}
                   className="w-full min-h-[44px] px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
                   required
                 />
@@ -182,7 +194,10 @@ export function MarcasModal({
                   max="100"
                   placeholder="Ex: 30"
                   value={percentual}
-                  onChange={(e) => setPercentual(e.target.value)}
+                  onChange={(e) => {
+                    setPercentual(e.target.value);
+                    setPercentualAjustado(true);
+                  }}
                   className="w-full min-h-[44px] px-3 border border-border-strong rounded-md bg-surface-raised text-ink-primary text-body-md focus:outline-brand-primary"
                 />
               </div>

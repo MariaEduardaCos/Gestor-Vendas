@@ -25,3 +25,5 @@ export * from './domain/cobertura.js';
 export * from './domain/ganho.js';
 export * from './domain/recibo.js';
 export * from './domain/nfe.js';
+export * from './domain/documento-compra.js';
+export * from './domain/extrato-boticario.js';

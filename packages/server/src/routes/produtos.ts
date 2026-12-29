@@ -22,8 +22,9 @@ import {
 } from '../services/produto-codigos.js';
 import type { PrismaClient } from '@prisma/client';
 import { infoCiclo } from '../services/produto-dto.js';
-import { buscarImagensProduto, validarImagemConfirmada } from '../services/busca-imagem-web.js';
+import { ehCustoRealOuManual, infoCustoProduto, percentualEfetivoMarca } from '../services/custo-produto.js';
 import { lerPaginacao } from '../lib/validacao.js';
+import { buscarImagensProduto, validarImagemConfirmada } from '../services/busca-imagem-web.js';
 
 /** Limite diário de pesquisas online novas por operação (as fontes gratuitas têm cota pequena). */
 const LIMITE_PESQUISAS_DIA = 40;
@@ -98,8 +99,15 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
           );
         }
 
-        marcaPercentualPadrao = marca.percentual_padrao;
+        // Marca conhecida ainda sem percentual: usa (e grava) o de referência dela.
+        marcaPercentualPadrao = percentualEfetivoMarca(marca);
         marcaNome = marca.nome;
+        if (marca.percentual_padrao === null && marcaPercentualPadrao !== null) {
+          await request.tenantPrisma.marca.updateMany({
+            where: { id: marca.id, operacao_id: session.operacaoId },
+            data: { percentual_padrao: marcaPercentualPadrao }
+          });
+        }
       }
 
       let produtoDomain: Produto;
@@ -177,6 +185,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigos: codigosCriado.map(codigoParaDTO),
         imagem_url: produto.imagem_url,
         ...infoCiclo(produto),
+        ...infoCustoProduto(produto, produto.marca),
         preco_venda_centavos: produto.preco_venda_centavos,
         preco_venda_formatado: produtoDomain.precoVendaFormatado,
         custo_centavos: produto.custo_centavos,
@@ -261,6 +270,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
             codigos: (p.codigos ?? []).map(codigoParaDTO),
             imagem_url: p.imagem_url,
             ...infoCiclo(p),
+            ...infoCustoProduto(p, p.marca),
             preco_venda_centavos: p.preco_venda_centavos,
             preco_venda_formatado: precoFormatado,
             custo_centavos: p.custo_centavos,
@@ -362,6 +372,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
             codigos: (p.codigos ?? []).map(codigoParaDTO),
             imagem_url: p.imagem_url,
             ...infoCiclo(p),
+            ...infoCustoProduto(p, p.marca),
             preco_venda_centavos: p.preco_venda_centavos,
             preco_venda_formatado: Centavos.deInteiro(p.preco_venda_centavos).paraFormatado(),
             custo_centavos: p.custo_centavos,
@@ -435,6 +446,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigos: (produto.codigos ?? []).map(codigoParaDTO),
         imagem_url: produto.imagem_url,
         ...infoCiclo(produto),
+        ...infoCustoProduto(produto, produto.marca),
         preco_venda_centavos: produto.preco_venda_centavos,
         preco_venda_formatado: precoFormatado,
         custo_centavos: produto.custo_centavos,
@@ -671,6 +683,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigos: (produto.codigos ?? []).map(codigoParaDTO),
         imagem_url: produto.imagem_url,
         ...infoCiclo(produto),
+        ...infoCustoProduto(produto, produto.marca),
         preco_venda_centavos: produto.preco_venda_centavos,
         preco_venda_formatado: precoFormatado,
         custo_centavos: produto.custo_centavos,
@@ -721,7 +734,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      let marcaPercentualPadrao = existente.marca?.percentual_padrao ?? null;
+      let marcaPercentualPadrao = percentualEfetivoMarca(existente.marca);
       let novaMarcaId = existente.marca_id;
 
       if (marca_id !== undefined) {
@@ -740,7 +753,13 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
               )
             );
           }
-          marcaPercentualPadrao = marca.percentual_padrao;
+          marcaPercentualPadrao = percentualEfetivoMarca(marca);
+          if (marca.percentual_padrao === null && marcaPercentualPadrao !== null) {
+            await request.tenantPrisma.marca.updateMany({
+              where: { id: marca.id, operacao_id: session.operacaoId },
+              data: { percentual_padrao: marcaPercentualPadrao }
+            });
+          }
         } else {
           marcaPercentualPadrao = null;
         }
@@ -767,78 +786,35 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
 
         const novoPreco = preco_venda_centavos ?? existente.preco_venda_centavos;
 
+        const base = { nome, marcaId: novaMarcaId, variante, codigoBarras: codigo_barras, precoVendaCentavos: novoPreco };
         if (custo_manual_centavos !== undefined && custo_manual_centavos !== null) {
-          produtoDomain.atualizar({
-            nome,
-            marcaId: novaMarcaId,
-            variante,
-            codigoBarras: codigo_barras,
-            precoVendaCentavos: novoPreco,
-            custoManualCentavos: custo_manual_centavos
-          });
+          produtoDomain.atualizar({ ...base, custoManualCentavos: custo_manual_centavos });
         } else if (custo_manual_centavos === null) {
+          // Removeu o custo manual: volta para a estimativa da marca (ou desconhecido honesto).
+          produtoDomain.atualizar({ ...base, custoManualCentavos: null, percentualDescontoMarca: marcaPercentualPadrao });
+        } else if (recalcular_custo_por_marca && existente.proveniencia_custo === 'INFORMADO_MANUAL' && marcaPercentualPadrao !== null) {
+          // Ela desmarcou o custo manual na tela: decisão dela, volta para a estimativa.
+          produtoDomain.atualizar({ ...base, percentualDescontoMarca: marcaPercentualPadrao });
+        } else if (ehCustoRealOuManual(existente.proveniencia_custo) && existente.custo_centavos !== null) {
+          // Custo real de documento/manual nunca é sobrescrito por estimativa.
           produtoDomain.atualizar({
-            nome,
-            marcaId: novaMarcaId,
-            variante,
-            codigoBarras: codigo_barras,
-            precoVendaCentavos: novoPreco,
-            custoManualCentavos: null,
-            percentualDescontoMarca: marcaPercentualPadrao
+            ...base,
+            custoCentavos: existente.custo_centavos,
+            provenienciaCusto: existente.proveniencia_custo as ProvenienciaCusto
           });
-        } else if (custo_centavos !== undefined && proveniencia_custo !== undefined) {
-          produtoDomain.atualizar({
-            nome,
-            marcaId: novaMarcaId,
-            variante,
-            codigoBarras: codigo_barras,
-            precoVendaCentavos: novoPreco,
-            custoCentavos: custo_centavos,
-            provenienciaCusto: proveniencia_custo
-          });
+        } else if (
+          custo_centavos !== undefined && proveniencia_custo !== undefined &&
+          !(custo_centavos === null && proveniencia_custo === 'DESCONHECIDO') && !recalcular_custo_por_marca
+        ) {
+          produtoDomain.atualizar({ ...base, custoCentavos: custo_centavos, provenienciaCusto: proveniencia_custo });
+        } else if (marcaPercentualPadrao !== null) {
+          // Existente sem custo ou com estimativa: (re)calcula pela comissão atual da marca,
+          // mesmo sem trocar de marca (recalcular_custo_por_marca da tela cai aqui).
+          produtoDomain.atualizar({ ...base, percentualDescontoMarca: marcaPercentualPadrao });
         } else {
-          // Nenhum parâmetro de custo passado na requisição:
-          // Se o produto já possuía custo manual, preserva o custo manual existente
-          if (existente.proveniencia_custo === 'INFORMADO_MANUAL') {
-            produtoDomain.atualizar({
-              nome,
-              marcaId: novaMarcaId,
-              variante,
-              codigoBarras: codigo_barras,
-              precoVendaCentavos: novoPreco,
-              custoManualCentavos: existente.custo_centavos
-            });
-          } else if (existente.proveniencia_custo === 'ESTIMADO_PERCENTUAL') {
-            // Se o preço mudou ou a marca mudou, recalcula usando o desconto da marca
-            produtoDomain.atualizar({
-              nome,
-              marcaId: novaMarcaId,
-              variante,
-              codigoBarras: codigo_barras,
-              precoVendaCentavos: novoPreco,
-              percentualDescontoMarca: marcaPercentualPadrao
-            });
-          } else {
-            // Se era DESCONHECIDO, só calcula se uma nova marca com percentual foi associada
-            if (marca_id !== undefined && marcaPercentualPadrao !== null) {
-              produtoDomain.atualizar({
-                nome,
-                marcaId: novaMarcaId,
-                variante,
-                codigoBarras: codigo_barras,
-                precoVendaCentavos: novoPreco,
-                percentualDescontoMarca: marcaPercentualPadrao
-              });
-            } else {
-              produtoDomain.atualizar({
-                nome,
-                marcaId: novaMarcaId,
-                variante,
-                codigoBarras: codigo_barras,
-                precoVendaCentavos: novoPreco
-              });
-            }
-          }
+          // Sem marca/percentual: mantém o que havia (estimativa acompanha o preço no domínio)
+          // ou segue desconhecido — nunca zero silencioso.
+          produtoDomain.atualizar({ ...base });
         }
       } catch (err: any) {
         if (err.problem) {
@@ -896,6 +872,7 @@ export const produtosRoutes: FastifyPluginAsync = async (fastify) => {
         codigos: codigosAtualizado.map(codigoParaDTO),
         imagem_url: atualizado.imagem_url,
         ...infoCiclo(atualizado),
+        ...infoCustoProduto(atualizado, atualizado.marca),
         preco_venda_centavos: atualizado.preco_venda_centavos,
         preco_venda_formatado: produtoDomain.precoVendaFormatado,
         custo_centavos: atualizado.custo_centavos,
