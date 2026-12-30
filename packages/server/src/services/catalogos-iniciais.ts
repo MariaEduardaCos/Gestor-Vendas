@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
-import { chaveProdutoCatalogo, normalizarTexto, type LinhaCatalogo } from '@consultorasync/core';
+import { chaveMarca, chaveProdutoCatalogo, chavesMarca, normalizarTexto, type LinhaCatalogo } from '@consultorasync/core';
 import { carregarCatalogoOficial } from './catalogo-oficial.js';
 
 /**
@@ -44,7 +44,7 @@ interface ItemArquivo extends LinhaCatalogo {
  * não é tocado. Idempotente: roda a cada subida e não acha nada depois.
  */
 const REFERENCIAS_OFICIAIS_ERRADAS = [
-  { marcaChave: normalizarTexto('Quem Disse, Berenice?'), codigoRevista: '90806', trechoNome: 'Floratta' }
+  { marcaChave: chaveMarca('Quem Disse, Berenice?'), codigoRevista: '90806', trechoNome: 'Floratta' }
 ];
 
 async function corrigirReferenciasOficiaisErradas(db: PrismaClient, log: (msg: string) => void): Promise<void> {
@@ -73,19 +73,22 @@ export async function carregarCatalogosIniciais(db: PrismaClient, log: (msg: str
       continue;
     }
     const itens: ItemArquivo[] = JSON.parse(readFileSync(caminho, 'utf-8'));
-    // Agrupa por marca e descarta repetidos (mesma chave de catálogo dentro da marca).
-    const porMarca = new Map<string, Map<string, ItemArquivo>>();
+    // Agrupa pela chave canônica da marca (alias unificado, issue #47: arquivo com
+    // "O.U.i Paris" e outro com "O.U.i" são a mesma carga) e descarta repetidos.
+    const porMarca = new Map<string, { marca: string; linhas: Map<string, ItemArquivo> }>();
     for (const item of itens) {
-      const linhas = porMarca.get(item.marca) ?? new Map<string, ItemArquivo>();
-      linhas.set(normalizarTexto(chaveProdutoCatalogo(item)), item);
-      porMarca.set(item.marca, linhas);
+      const grupo = porMarca.get(chaveMarca(item.marca)) ?? { marca: item.marca, linhas: new Map<string, ItemArquivo>() };
+      grupo.linhas.set(normalizarTexto(chaveProdutoCatalogo(item)), item);
+      porMarca.set(chaveMarca(item.marca), grupo);
     }
-    for (const [marca, linhas] of porMarca) {
+    for (const { marca, linhas } of porMarca.values()) {
       const cicloMarca = ciclosPorMarca?.[marca] ?? ciclo;
       // Ciclo já carregado para esta marca → nada a fazer (não sobrescreve
       // cargas manuais feitas depois com o mesmo nome de ciclo).
       const jaCarregado = await db.produtoReferencia.count({
-        where: { marca_chave: normalizarTexto(marca), origem: 'OFICIAL', ciclo: cicloMarca, posicao: { not: null } }
+        // Aceita a chave gravada com alias antigo ("o.u.i paris"): ciclo já
+        // carregado não recarrega nem duplica na chave canônica (issue #47).
+        where: { marca_chave: { in: chavesMarca(marca) }, origem: 'OFICIAL', ciclo: cicloMarca, posicao: { not: null } }
       });
       if (jaCarregado > 0) continue;
       // Retry com espera crescente: banco ainda subindo no primeiro deploy não

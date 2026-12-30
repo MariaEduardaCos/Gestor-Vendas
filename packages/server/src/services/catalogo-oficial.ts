@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient, ProdutoReferencia } from '@prisma/client';
-import { chaveProdutoCatalogo, chavesCandidatasCatalogo, gerarUuidV7, normalizarTexto, variantesCodigoBarras, type LinhaCatalogo } from '@consultorasync/core';
+import { chaveMarca, chaveProdutoCatalogo, chavesCandidatasCatalogo, chavesMarca, gerarUuidV7, variantesCodigoBarras, type LinhaCatalogo } from '@consultorasync/core';
 
 export interface ResumoCargaOficial {
   marca: string;
@@ -25,7 +25,9 @@ export async function acharReferenciaExistente(
 ): Promise<ProdutoReferencia | null> {
   const candidatas = await db.produtoReferencia.findMany({
     where: {
-      marca_chave: marcaChave,
+      // Alias unificado (issue #47): referência gravada com o nome antigo
+      // ("o.u.i paris") é achada e atualizada, não duplicada na chave nova.
+      marca_chave: { in: chavesMarca(marcaChave) },
       OR: [
         { chave: { in: chavesCandidatasCatalogo(linha) } },
         ...(linha.codigoRevista ? [{ codigo_revista: linha.codigoRevista }] : []),
@@ -70,7 +72,7 @@ export async function carregarCatalogoOficial(
   if (!cicloLimpo) throw new Error('Informe o ciclo ou campanha.');
   if (linhas.length === 0) throw new Error('A lista não tem nenhum produto.');
 
-  const marcaChave = normalizarTexto(marca);
+  const marcaChave = chaveMarca(marca);
   let criados = 0;
   let atualizados = 0;
 
