@@ -2,8 +2,9 @@ import {
   Produto,
   gerarUuidV7,
   planejarImportacaoCatalogo,
+  chaveMarca,
   chaveProdutoCatalogo,
-  normalizarTexto,
+  chavesMarca,
   type AcaoCatalogo,
   type LinhaCatalogo
 } from '@consultorasync/core';
@@ -263,7 +264,8 @@ export interface CatalogoDisponivel {
 export async function catalogoDisponivelParaMarca(db: TenantPrismaClient, marcaNome: string): Promise<CatalogoDisponivel | null> {
   // Tabela global: sem filtro de operação, só dados de revista.
   const refs = await db.produtoReferencia.findMany({
-    where: { marca_chave: normalizarTexto(marcaNome) },
+    // Alias unificado (issue #47): marca "O.U.i" enxerga o catálogo gravado "O.U.i Paris" e vice-versa.
+    where: { marca_chave: { in: chavesMarca(marcaNome) } },
     orderBy: [{ nome: 'asc' }, { variante: 'asc' }]
   });
   const { itens: lista, oficial } = referenciasDaCampanhaAtual(refs);
@@ -338,7 +340,7 @@ export async function sincronizarCatalogosAutomaticos(
  * contribuição de um ciclo diferente passa a valer, até a próxima carga oficial.
  */
 export async function contribuirCatalogoCompartilhado(db: PrismaClient, marcaNome: string, ciclo: string, linhas: LinhaCatalogo[]) {
-  const marcaChave = normalizarTexto(marcaNome);
+  const marcaChave = chaveMarca(marcaNome);
   for (const l of linhas) {
     const chave = chaveProdutoCatalogo(l);
     // Mesma identidade estável da carga oficial: EAN novo enriquece, não duplica.

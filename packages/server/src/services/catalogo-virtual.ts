@@ -2,9 +2,11 @@ import type { Prisma, PrismaClient, ProdutoReferencia } from '@prisma/client';
 import {
   Produto,
   acharProdutoDaLinha,
+  chaveMarca,
+  chavesMarca,
   classificarCodigo,
   gerarUuidV7,
-  normalizarTexto,
+  nomeCanonicoMarca,
   percentualSugeridoMarca,
   variantesCodigoBarras
 } from '@consultorasync/core';
@@ -31,8 +33,10 @@ import { fotoDoCiclo } from './foto-catalogo-prioridade.js';
 interface MarcaDaConta {
   id: string;
   nome: string;
-  /** Nome normalizado, igual a ProdutoReferencia.marca_chave. */
+  /** Chave canônica da marca (alias unificado, issue #47); ProdutoReferencia.marca_chave pode ter a forma antiga. */
   chave: string;
+  /** Todas as marcas da conta com esta chave (duplicada antiga "O.U.i" + "O.U.i Paris" não duplica produto). */
+  ids: string[];
 }
 
 interface ProdutoCandidato {
@@ -58,13 +62,15 @@ async function marcasDaConta(db: Db, operacaoId: string): Promise<MarcaDaConta[]
     select: { id: true, nome: true },
     orderBy: [{ criado_em: 'asc' }, { id: 'asc' }]
   });
-  const vistas = new Set<string>();
-  return marcas.flatMap((m) => {
-    const chave = normalizarTexto(m.nome);
-    if (!chave || vistas.has(chave)) return [];
-    vistas.add(chave);
-    return [{ id: m.id, nome: m.nome, chave }];
-  });
+  const porChave = new Map<string, MarcaDaConta>();
+  for (const m of marcas) {
+    const chave = chaveMarca(m.nome);
+    if (!chave) continue;
+    const existente = porChave.get(chave);
+    if (existente) existente.ids.push(m.id);
+    else porChave.set(chave, { id: m.id, nome: m.nome, chave, ids: [m.id] });
+  }
+  return [...porChave.values()];
 }
 
 /**
@@ -72,12 +78,14 @@ async function marcasDaConta(db: Db, operacaoId: string): Promise<MarcaDaConta[]
  * a campanha oficial mais recente; sem carga oficial, o que as revendedoras compartilharam.
  */
 async function filtroCampanhaAtual(db: Db, marcaChave: string): Promise<Prisma.ProdutoReferenciaWhereInput> {
+  // Aceita referência gravada com alias antigo ("o.u.i paris") e com a chave canônica (issue #47).
+  const chaves = { in: chavesMarca(marcaChave) };
   const oficial = await db.produtoReferencia.findFirst({
-    where: { marca_chave: marcaChave, origem: 'OFICIAL' },
+    where: { marca_chave: chaves, origem: 'OFICIAL' },
     orderBy: { atualizado_em: 'desc' },
     select: { ciclo: true }
   });
-  return oficial ? { marca_chave: marcaChave, origem: 'OFICIAL', ciclo: oficial.ciclo } : { marca_chave: marcaChave };
+  return oficial ? { marca_chave: chaves, origem: 'OFICIAL', ciclo: oficial.ciclo } : { marca_chave: chaves };
 }
 
 /** Busca por código de barras, código da revista ou palavras do nome/variante (todas precisam aparecer). */
@@ -159,7 +167,7 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
   const limite = Math.min(LIMITE_SUGESTOES_MAXIMO, Math.max(1, Math.floor(opcoes.limite ?? LIMITE_SUGESTOES_PADRAO) || LIMITE_SUGESTOES_PADRAO));
 
   const todas = await marcasDaConta(db, operacaoId);
-  if (opcoes.marcaId && !todas.some((m) => m.id === opcoes.marcaId)) return null;
+  if (opcoes.marcaId && !todas.some((m) => m.ids.includes(opcoes.marcaId!))) return null;
 
   const porMarca = await Promise.all(
     todas.map(async (marca) => {
@@ -169,7 +177,7 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
   );
   const marcas = porMarca.map((m) => ({ id: m.marca.id, nome: m.marca.nome, produtos: m.produtos }));
 
-  const escolhidas = porMarca.filter((m) => m.produtos > 0 && (!opcoes.marcaId || m.marca.id === opcoes.marcaId));
+  const escolhidas = porMarca.filter((m) => m.produtos > 0 && (!opcoes.marcaId || m.marca.ids.includes(opcoes.marcaId)));
 
   // Produtos que ela já tem na conta e casam com a busca (código ou nome): a tela
   // precisa mostrar "já está no seu estoque" em vez de "nada no catálogo" quando o
@@ -184,7 +192,7 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
   // código da revista de ciclo anterior continua identificando o produto.
   const buscaPorCodigo = termo ? classificarCodigo(termo).tipo !== 'TEXTO' : false;
   const filtroMarcas: Prisma.ProdutoReferenciaWhereInput = buscaPorCodigo
-    ? { marca_chave: { in: escolhidas.map((m) => m.marca.chave) } }
+    ? { marca_chave: { in: escolhidas.flatMap((m) => chavesMarca(m.marca.chave)) } }
     : { OR: escolhidas.map((m) => m.filtro) };
   const where: Prisma.ProdutoReferenciaWhereInput = {
     AND: [filtroMarcas, ...(busca ? [busca] : [])]
@@ -202,12 +210,12 @@ export async function listarSugestoes(db: PrismaClient, operacaoId: string, opco
   ]);
 
   const marcaPorChave = new Map(todas.map((m) => [m.chave, m]));
-  const candidatos = await produtosCandidatos(db, operacaoId, todas.map((m) => m.id), refs);
+  const candidatos = await produtosCandidatos(db, operacaoId, todas.flatMap((m) => m.ids), refs);
 
   const itens = refs.map((r) => {
-    const marca = marcaPorChave.get(r.marca_chave)!;
+    const marca = marcaPorChave.get(chaveMarca(r.marca_chave))!;
     const produto = acharProdutoDaLinha(
-      candidatos.filter((p) => p.marcaId === marca.id),
+      candidatos.filter((p) => p.marcaId !== null && marca.ids.includes(p.marcaId)),
       linhaDaReferencia(r)
     );
     return {
@@ -302,18 +310,19 @@ export async function usarReferencia(db: PrismaClient, sessao: SessaoUso, refere
   if (!ref) throw new ReferenciaNaoEncontrada();
 
   return db.$transaction(async (tx) => {
-    const daConta = (await marcasDaConta(tx, sessao.operacaoId)).find((m) => m.chave === ref.marca_chave);
+    const daConta = (await marcasDaConta(tx, sessao.operacaoId)).find((m) => m.chave === chaveMarca(ref.marca_chave));
     const marca =
       (daConta && (await tx.marca.findFirst({ where: { id: daConta.id, operacao_id: sessao.operacaoId } }))) ||
       (await tx.marca.create({
         // Marca conhecida já nasce com o percentual de referência dela (issues #32/#43):
         // sem isso o produto do catálogo entrava sem custo estimado.
-        data: { id: gerarUuidV7(), operacao_id: sessao.operacaoId, nome: ref.marca_nome, percentual_padrao: percentualSugeridoMarca(ref.marca_nome) }
+        // Nome canônico (issue #47): referência "O.U.i Paris" cria a marca "O.U.i", já com o percentual dela.
+        data: { id: gerarUuidV7(), operacao_id: sessao.operacaoId, nome: nomeCanonicoMarca(ref.marca_nome), percentual_padrao: percentualSugeridoMarca(ref.marca_nome) }
       }));
     const marcaNova = !daConta;
 
     const existente = acharProdutoDaLinha(
-      await produtosCandidatos(tx, sessao.operacaoId, [marca.id], [ref]),
+      await produtosCandidatos(tx, sessao.operacaoId, daConta?.ids ?? [marca.id], [ref]),
       linhaDaReferencia(ref)
     );
     if (existente) {

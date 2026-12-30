@@ -55,6 +55,8 @@ export interface NivelMarcaConhecida {
 
 export interface MarcaConhecida {
   nome: string;
+  /** Outros nomes da mesma marca (ex.: o catálogo grava "O.U.i Paris" e a marca é "O.U.i", issue #47). */
+  aliases?: ReadonlyArray<string>;
   /** Percentual de referência inicial (primeiro nível, quando há níveis). Só estimativa de custo. */
   percentualSugerido: number;
   /** Níveis/segmentação com percentual próprio, quando a marca trabalha assim. */
@@ -108,7 +110,12 @@ export const MARCAS_CONHECIDAS: ReadonlyArray<MarcaConhecida> = [
   { nome: 'O Boticário', percentualSugerido: 15, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
   { nome: 'Eudora', percentualSugerido: 20, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
   { nome: 'Quem Disse, Berenice?', percentualSugerido: 15, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
-  { nome: 'O.U.i', percentualSugerido: 30, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
+  {
+    nome: 'O.U.i',
+    aliases: ['O.U.i Paris'],
+    percentualSugerido: 30,
+    fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)'
+  },
   { nome: 'Jequiti', percentualSugerido: 30, fonte: 'Jequiti, blog institucional (28/12/2026)' },
   { nome: 'Mary Kay', percentualSugerido: 40, referenciaAConfirmar: true, fonte: 'Fontes secundárias, sem página oficial aberta (28/12/2026)' },
   { nome: 'Hinode', percentualSugerido: 30, referenciaAConfirmar: true, fonte: 'Programa de afiliado; consultor varia por plano (28/12/2026)' },
@@ -116,10 +123,47 @@ export const MARCAS_CONHECIDAS: ReadonlyArray<MarcaConhecida> = [
   { nome: 'DeMillus', percentualSugerido: 24.9, fonte: 'Fontes secundárias, percentual padrão (28/12/2026)' }
 ];
 
-/** Marca conhecida pelo nome (sem diferenciar maiúsculas/acentos), ou null. */
+/** Alias normalizado → chave canônica da marca; e canônica → todas as formas já graváveis. */
+const CHAVE_CANONICA_POR_ALIAS = new Map<string, string>();
+const FORMAS_POR_CHAVE_CANONICA = new Map<string, string[]>();
+for (const marca of MARCAS_CONHECIDAS) {
+  const canonica = normalizarTexto(marca.nome);
+  const formas = [canonica, ...(marca.aliases ?? []).map((a) => normalizarTexto(a))];
+  FORMAS_POR_CHAVE_CANONICA.set(canonica, [...new Set(formas)]);
+  for (const forma of formas) CHAVE_CANONICA_POR_ALIAS.set(forma, canonica);
+}
+
+/**
+ * Chave canônica da marca para comparação e para gravar `marca_chave` novo:
+ * nome normalizado (sem maiúsculas/acentos) com alias unificado — "O.U.i Paris"
+ * e "O.U.i" têm a mesma chave "o.u.i" (issue #47). Todo casamento de marca por
+ * nome passa por aqui, nunca por `normalizarTexto` direto.
+ */
+export function chaveMarca(nome: string | null | undefined): string {
+  const normalizado = normalizarTexto(nome);
+  return CHAVE_CANONICA_POR_ALIAS.get(normalizado) ?? normalizado;
+}
+
+/**
+ * Todas as chaves que a marca pode ter gravadas (canônica + alias antigos),
+ * para leitura casar com dado existente gravado com qualquer um dos nomes —
+ * ex.: referência antiga com `marca_chave = "o.u.i paris"` continua achável.
+ * Escrita nova usa só `chaveMarca`.
+ */
+export function chavesMarca(nome: string | null | undefined): string[] {
+  const canonica = chaveMarca(nome);
+  return FORMAS_POR_CHAVE_CANONICA.get(canonica) ?? [canonica];
+}
+
+/** Nome de exibição canônico: o da marca conhecida quando o nome/alias casa; senão, o nome como veio. */
+export function nomeCanonicoMarca(nome: string | null | undefined): string {
+  return marcaConhecida(nome)?.nome ?? (nome ?? '').trim();
+}
+
+/** Marca conhecida pelo nome ou alias (sem diferenciar maiúsculas/acentos), ou null. */
 export function marcaConhecida(nome: string | null | undefined): MarcaConhecida | null {
-  const chave = normalizarTexto(nome);
-  return MARCAS_CONHECIDAS.find((m) => normalizarTexto(m.nome) === chave) ?? null;
+  const chave = chaveMarca(nome);
+  return MARCAS_CONHECIDAS.find((m) => chaveMarca(m.nome) === chave) ?? null;
 }
 
 /**
@@ -310,36 +354,4 @@ export function acharProdutoDaLinha<T extends Omit<ProdutoCatalogoExistente, 'pr
   }
   const chave = chaveNome(linha.nome, linha.variante);
   return existentes.find((p) => chaveNome(p.nome, p.variante) === chave) ?? null;
-}
-
-/**
- * Alias de marca (issue #47): o catálogo oficial grava "O.U.i Paris" e a marca
- * conhecida é "O.U.i" — são a mesma marca. A chave canônica unifica as duas
- * formas para comparação e para gravar `marca_chave` novo; `chavesMarca`
- * devolve todas as formas já graváveis para a leitura casar com dado antigo.
- */
-export interface MarcaConhecida {
-  /** Outros nomes da mesma marca (ex.: "O.U.i Paris" para "O.U.i"). */
-  aliases?: ReadonlyArray<string>;
-}
-
-const ALIASES_MARCA: Readonly<Record<string, string>> = {
-  'o.u.i paris': 'o.u.i'
-};
-
-export function chaveMarca(nome: string | null | undefined): string {
-  const normalizado = normalizarTexto(nome);
-  return ALIASES_MARCA[normalizado] ?? normalizado;
-}
-
-export function chavesMarca(nome: string | null | undefined): string[] {
-  const canonica = chaveMarca(nome);
-  const formas = [canonica, ...Object.keys(ALIASES_MARCA).filter((a) => ALIASES_MARCA[a] === canonica)];
-  return [...new Set(formas)];
-}
-
-/** Nome de exibição canônico: o da marca conhecida quando o nome/alias casa; senão, o nome como veio. */
-export function nomeCanonicoMarca(nome: string | null | undefined): string {
-  const chave = chaveMarca(nome);
-  return MARCAS_CONHECIDAS.find((m) => chaveMarca(m.nome) === chave)?.nome ?? (nome ?? '').trim();
 }
