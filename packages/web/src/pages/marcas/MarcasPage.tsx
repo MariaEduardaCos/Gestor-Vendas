@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MARCAS_CONHECIDAS, chaveMarca, type MarcaConhecida } from '@consultorasync/core';
+import { MARCAS_CONHECIDAS, normalizarTexto, type MarcaConhecida } from '@consultorasync/core';
 import { apiFetch, formatarData, useApiGet } from '../../lib/api';
 import { useSessao } from '../../app/SessaoContext';
 import { useAcoes } from '../../app/AcoesContext';
@@ -37,7 +37,7 @@ export function MarcasPage() {
 
   // Marcas conhecidas que a revendedora ainda não adicionou + campo para outra marca.
   const disponiveis = useMemo(
-    () => MARCAS_CONHECIDAS.filter((c) => !minhas.some((m) => chaveMarca(m.nome) === chaveMarca(c.nome))),
+    () => MARCAS_CONHECIDAS.filter((c) => !minhas.some((m) => normalizarTexto(m.nome) === normalizarTexto(c.nome))),
     [minhas]
   );
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>({});

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { chaveMarca, classificarCodigo, percentualSugeridoMarca } from '@consultorasync/core';
+import { classificarCodigo, normalizarTexto, percentualSugeridoMarca } from '@consultorasync/core';
 import type { ProdutoDTO, MarcaDTO, CodigoProdutoDTO } from '../types/produto';
 
 interface ProdutoModalProps {
@@ -122,8 +122,8 @@ export function ProdutoModal({
   // Marca sugerida pela pesquisa: seleciona se a revendedora já vende essa marca.
   useEffect(() => {
     if (!isOpen || produtoParaEditar || marcaId || !dadosIniciais?.marcaNome) return;
-    const alvo = chaveMarca(dadosIniciais.marcaNome);
-    const marca = marcas.find((m) => chaveMarca(m.nome) === alvo);
+    const alvo = normalizarTexto(dadosIniciais.marcaNome);
+    const marca = marcas.find((m) => normalizarTexto(m.nome) === alvo);
     if (marca) setMarcaId(marca.id);
   }, [isOpen, produtoParaEditar, marcas, dadosIniciais, marcaId]);
 

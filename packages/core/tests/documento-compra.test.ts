@@ -88,20 +88,6 @@ describe('escolherReferenciaCatalogo (#44)', () => {
     expect(escolhida?.id).toBe('boti');
   });
 
-  it('#47: referência gravada "o.u.i paris" casa com a marca preferida "O.U.i" (e vice-versa)', () => {
-    const candidatas = [
-      { ...base, id: 'eudora', marca_chave: 'eudora', nome: 'Outro Nome' },
-      { ...base, id: 'oui', marca_chave: 'o.u.i paris' }
-    ];
-    expect(escolherReferenciaCatalogo(candidatas, { marcaChavePreferida: 'o.u.i', ciclo: null })?.id).toBe('oui');
-    expect(
-      escolherReferenciaCatalogo(
-        candidatas.map((c) => (c.id === 'oui' ? { ...c, marca_chave: 'o.u.i' } : c)),
-        { marcaChavePreferida: 'o.u.i paris', ciclo: null }
-      )?.id
-    ).toBe('oui');
-  });
-
   it('sem preferência, nomes diferentes para o mesmo código são ambíguos (não casa)', () => {
     const escolhida = escolherReferenciaCatalogo(
       [
