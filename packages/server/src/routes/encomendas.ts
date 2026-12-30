@@ -8,6 +8,7 @@ import {
   DomainError,
   statusItemCancelado
 } from '@consultorasync/core';
+import { ehCustoRealOuManual, estimarCusto } from '../services/custo-produto.js';
 
 interface ItemEncomendaInput {
   produto_id: string;
@@ -103,7 +104,8 @@ export const encomendasRoutes: FastifyPluginAsync = async (fastify) => {
         }
 
         const produto = await request.tenantPrisma.produto.findUnique({
-          where: { id: itemInput.produto_id.trim() }
+          where: { id: itemInput.produto_id.trim() },
+          include: { marca: true }
         });
 
         if (!produto) {
@@ -136,9 +138,22 @@ export const encomendasRoutes: FastifyPluginAsync = async (fastify) => {
           precoUnitario = itemInput.preco_unitario_centavos;
         }
 
-        // Custo congelado conforme proveniência no catálogo (AD-2, FR-019)
-        const custoUnitario = produto.custo_centavos;
-        const origemCusto = produto.proveniencia_custo;
+        // Custo congelado conforme proveniência no catálogo (AD-2, FR-019).
+        // Produto ainda sem custo: estima pelo percentual da marca sobre o preço
+        // encomendado e grava a estimativa no produto (manual/real não é tocado).
+        let custoUnitario = produto.custo_centavos;
+        let origemCusto = produto.proveniencia_custo;
+        if (custoUnitario === null && !ehCustoRealOuManual(origemCusto)) {
+          const estimativa = estimarCusto(precoUnitario, produto.marca);
+          if (estimativa) {
+            custoUnitario = estimativa.custo_centavos;
+            origemCusto = estimativa.proveniencia_custo;
+            await request.tenantPrisma.produto.updateMany({
+              where: { id: produto.id, operacao_id: session.operacaoId, custo_centavos: null },
+              data: { custo_centavos: estimativa.custo_centavos, proveniencia_custo: estimativa.proveniencia_custo }
+            });
+          }
+        }
 
         produtosProcessados.push({
           produto,

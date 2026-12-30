@@ -32,6 +32,7 @@ import { recibosRoutes } from './routes/recibos.js';
 import { modelosMensagemRoutes } from './routes/modelos-mensagem.js';
 import { nfeRoutes } from './routes/nfe.js';
 import type { Buscador } from './services/consulta-online.js';
+import { prioridadeFotoCatalogoOnSend } from './services/foto-catalogo-prioridade.js';
 
 export interface BuildAppOptions {
   prisma?: PrismaClient;
@@ -78,6 +79,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   // Session Plugin
   app.register(sessionPlugin);
+
+  // Foto do catálogo tem prioridade máxima sobre upload próprio (#29): logo
+  // depois das rotas que aplicam catálogo (manual/automático) ou gravam foto
+  // da web, a foto exibida é ajustada antes da resposta sair.
+  app.addHook('onSend', prioridadeFotoCatalogoOnSend);
 
   // Routes
   app.register(authRoutes);

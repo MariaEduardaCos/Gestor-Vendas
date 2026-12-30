@@ -74,7 +74,12 @@ export class Produto {
       });
       custoFinal = custoCentavos;
       provenienciaFinal = provenienciaCusto;
-    } else if (props.custoCentavos !== undefined && props.provenienciaCusto !== undefined) {
+    } else if (
+      props.custoCentavos !== undefined &&
+      props.provenienciaCusto !== undefined &&
+      !(props.custoCentavos === null && props.provenienciaCusto === 'DESCONHECIDO' && props.percentualDescontoMarca != null)
+    ) {
+      // Custo desconhecido + percentual da marca: estima em vez de nascer sem custo.
       if (props.custoCentavos !== null) {
         if (!Number.isInteger(props.custoCentavos) || props.custoCentavos < 0) {
           throw badRequestError('O custo em centavos deve ser um número inteiro maior ou igual a zero.');
@@ -232,7 +237,7 @@ export class Produto {
         }
       }
     } else if (dados.percentualDescontoMarca !== undefined) {
-      if (this.provenienciaCusto === 'INFORMADO_MANUAL') {
+      if (this.provenienciaCusto === 'INFORMADO_MANUAL' || (this.provenienciaCusto as string) === 'INFORMADO') {
         // Preserva custo manual existente
       } else if (dados.percentualDescontoMarca !== null) {
         const { custoCentavos, provenienciaCusto } = Produto.calcularCusto(this.precoVendaCentavos, {
@@ -245,7 +250,7 @@ export class Produto {
         this.provenienciaCusto = 'DESCONHECIDO';
       }
     } else if (precoAlterado) {
-      if (this.provenienciaCusto === 'INFORMADO_MANUAL') {
+      if (this.provenienciaCusto === 'INFORMADO_MANUAL' || (this.provenienciaCusto as string) === 'INFORMADO') {
         // Preserva custo manual existente
       } else if (this.provenienciaCusto === 'ESTIMADO_PERCENTUAL') {
         if (this.custoCentavos !== null && precoAnterior > 0) {

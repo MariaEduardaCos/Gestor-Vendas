@@ -48,20 +48,93 @@ export type AcaoCatalogo =
   | { tipo: 'ATUALIZAR_PRECO'; linha: LinhaCatalogo; produtoId: string; precoAnteriorCentavos: number }
   | { tipo: 'SEM_MUDANCA'; linha: LinhaCatalogo; produtoId: string };
 
-/** Marcas de venda direta oferecidas para a revendedora escolher. O percentual é só sugestão inicial. */
-export const MARCAS_CONHECIDAS: ReadonlyArray<{ nome: string; percentualSugerido: number }> = [
-  { nome: 'Natura', percentualSugerido: 30 },
-  { nome: 'Avon', percentualSugerido: 30 },
-  { nome: 'O Boticário', percentualSugerido: 30 },
-  { nome: 'Eudora', percentualSugerido: 30 },
-  { nome: 'Quem Disse, Berenice?', percentualSugerido: 30 },
-  { nome: 'O.U.i Paris', percentualSugerido: 30 },
-  { nome: 'Jequiti', percentualSugerido: 30 },
-  { nome: 'Mary Kay', percentualSugerido: 30 },
-  { nome: 'Hinode', percentualSugerido: 30 },
-  { nome: 'Tupperware', percentualSugerido: 30 },
-  { nome: 'DeMillus', percentualSugerido: 30 }
+export interface NivelMarcaConhecida {
+  nome: string;
+  percentual: number;
+}
+
+export interface MarcaConhecida {
+  nome: string;
+  /** Percentual de referência inicial (primeiro nível, quando há níveis). Só estimativa de custo. */
+  percentualSugerido: number;
+  /** Níveis/segmentação com percentual próprio, quando a marca trabalha assim. */
+  niveis?: ReadonlyArray<NivelMarcaConhecida>;
+  /** true quando o valor veio de fonte secundária e ainda precisa de confirmação da revendedora. */
+  referenciaAConfirmar?: boolean;
+  fonte: string;
+}
+
+/**
+ * Marcas de venda direta oferecidas para a revendedora escolher, com o percentual
+ * de referência de cada uma (issue #32). Não existe percentual único por marca:
+ * Natura/Avon variam pelo nível do Plano de Crescimento e o Grupo Boticário
+ * divulga a lucratividade inicial por marca, que sobe por segmentação/campanha.
+ * O percentual é só estimativa de custo quando não há documento; importou
+ * NF-e/extrato, vale o custo real do item. Ajuste manual da revendedora nunca
+ * é sobrescrito por esta tabela.
+ *
+ * Pesquisa de 28/12/2026 (registrada na issue #32):
+ * - Grupo Boticário (inicial): https://revendedores.grupoboticario.com.br/termos-de-uso
+ * - Natura/Avon por nível: https://comunidadenaturaeavon.com.br/blog/chegou-a-hora-de-evoluir-no-plano-de-crescimento
+ * - Jequiti 30% fixo (blog institucional); Tupperware 26,5% (guia oficial do novo consultor);
+ *   DeMillus 24,9% padrão (fontes secundárias); Mary Kay ~40% e Hinode 30% (afiliado),
+ *   sem página oficial aberta — marcados como referência a confirmar.
+ */
+export const MARCAS_CONHECIDAS: ReadonlyArray<MarcaConhecida> = [
+  {
+    nome: 'Natura',
+    percentualSugerido: 20,
+    niveis: [
+      { nome: 'Semente', percentual: 20 },
+      { nome: 'Bronze', percentual: 30 },
+      { nome: 'Prata', percentual: 30 },
+      { nome: 'Ouro', percentual: 32 },
+      { nome: 'Diamante', percentual: 35 }
+    ],
+    fonte: 'Comunidade Natura e Avon, Plano de Crescimento (28/12/2026)'
+  },
+  {
+    nome: 'Avon',
+    percentualSugerido: 20,
+    niveis: [
+      { nome: 'Semente', percentual: 20 },
+      { nome: 'Bronze', percentual: 30 },
+      { nome: 'Prata', percentual: 35 },
+      { nome: 'Ouro', percentual: 38 },
+      { nome: 'Diamante', percentual: 38 }
+    ],
+    fonte: 'Comunidade Natura e Avon, Plano de Crescimento (28/12/2026)'
+  },
+  { nome: 'O Boticário', percentualSugerido: 15, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
+  { nome: 'Eudora', percentualSugerido: 20, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
+  { nome: 'Quem Disse, Berenice?', percentualSugerido: 15, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
+  { nome: 'O.U.i', percentualSugerido: 30, fonte: 'Grupo Boticário, lucratividade inicial de revendedor (28/12/2026)' },
+  { nome: 'Jequiti', percentualSugerido: 30, fonte: 'Jequiti, blog institucional (28/12/2026)' },
+  { nome: 'Mary Kay', percentualSugerido: 40, referenciaAConfirmar: true, fonte: 'Fontes secundárias, sem página oficial aberta (28/12/2026)' },
+  { nome: 'Hinode', percentualSugerido: 30, referenciaAConfirmar: true, fonte: 'Programa de afiliado; consultor varia por plano (28/12/2026)' },
+  { nome: 'Tupperware', percentualSugerido: 26.5, fonte: 'Tupperware, guia oficial do novo consultor (28/12/2026)' },
+  { nome: 'DeMillus', percentualSugerido: 24.9, fonte: 'Fontes secundárias, percentual padrão (28/12/2026)' }
 ];
+
+/** Marca conhecida pelo nome (sem diferenciar maiúsculas/acentos), ou null. */
+export function marcaConhecida(nome: string | null | undefined): MarcaConhecida | null {
+  const chave = normalizarTexto(nome);
+  return MARCAS_CONHECIDAS.find((m) => normalizarTexto(m.nome) === chave) ?? null;
+}
+
+/**
+ * Percentual de referência da marca (e do nível, quando informado e conhecido).
+ * Marca desconhecida ou nível desconhecido: null/inicial, nunca um genérico inventado.
+ */
+export function percentualSugeridoMarca(nome: string | null | undefined, nivel?: string | null): number | null {
+  const marca = marcaConhecida(nome);
+  if (!marca) return null;
+  if (nivel && marca.niveis) {
+    const encontrado = marca.niveis.find((n) => normalizarTexto(n.nome) === normalizarTexto(nivel));
+    if (encontrado) return encontrado.percentual;
+  }
+  return marca.percentualSugerido;
+}
 
 export function normalizarTexto(texto: string | null | undefined): string {
   return (texto ?? '')
