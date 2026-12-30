@@ -116,25 +116,6 @@ describe('MARCAS_CONHECIDAS', () => {
     expect(percentualSugeridoMarca('Natura', 'Platina')).toBe(20);
   });
 
-  it('#47: "O.U.i Paris" e "O.U.i" são a mesma marca (alias unificado, percentual pré-carrega)', async () => {
-    const { chaveMarca, chavesMarca, marcaConhecida, nomeCanonicoMarca, percentualSugeridoMarca } =
-      await import('../src/domain/catalogo.js');
-    expect(chaveMarca('O.U.i Paris')).toBe('o.u.i');
-    expect(chaveMarca('O.U.i')).toBe('o.u.i');
-    expect(chaveMarca('  o.u.i   PARIS ')).toBe(chaveMarca('O.U.I'));
-    expect(chaveMarca('o.u.i paris')).toBe('o.u.i'); // chave já gravada no banco
-    expect(chavesMarca('O.U.i')).toEqual(expect.arrayContaining(['o.u.i', 'o.u.i paris']));
-    expect(chavesMarca('O.U.i Paris')).toEqual(chavesMarca('O.U.i'));
-    expect(marcaConhecida('O.U.i Paris')?.nome).toBe('O.U.i');
-    expect(percentualSugeridoMarca('O.U.i Paris')).toBe(30);
-    expect(percentualSugeridoMarca('O.U.i')).toBe(30);
-    expect(nomeCanonicoMarca('O.U.i Paris')).toBe('O.U.i');
-    // Marca sem alias: chave é só o nome normalizado, sem inventar unificação.
-    expect(chaveMarca('Eudora')).toBe('eudora');
-    expect(chavesMarca('Eudora')).toEqual(['eudora']);
-    expect(nomeCanonicoMarca('Marca Inventada')).toBe('Marca Inventada');
-  });
-
   it('#32: Mary Kay e Hinode marcados como referência a confirmar; marca desconhecida sem sugestão', async () => {
     const { marcaConhecida, percentualSugeridoMarca } = await import('../src/domain/catalogo.js');
     expect(marcaConhecida('Mary Kay')).toMatchObject({ percentualSugerido: 40, referenciaAConfirmar: true });

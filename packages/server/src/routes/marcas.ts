@@ -2,9 +2,8 @@ import type { FastifyPluginAsync } from 'fastify';
 import {
   Marca,
   Produto,
-  chaveMarca,
-  chavesMarca,
   gerarUuidV7,
+  normalizarTexto,
   percentualSugeridoMarca,
   createProblemDetails
 } from '@consultorasync/core';
@@ -153,7 +152,7 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
       });
 
       // Quantos produtos o catálogo compartilhado tem para cada marca (tabela global, sem dados da operação)
-      const chaves = marcas.flatMap((m) => chavesMarca(m.nome));
+      const chaves = marcas.map((m) => normalizarTexto(m.nome));
       const grupos = await fastify.prisma.produtoReferencia.groupBy({
         by: ['marca_chave', 'origem', 'ciclo'],
         where: { marca_chave: { in: chaves } },
@@ -162,20 +161,18 @@ export const marcasRoutes: FastifyPluginAsync = async (fastify) => {
       });
       // Com carga oficial, vale a campanha oficial mais recente; sem ela, tudo o que foi compartilhado.
       const referencia = (chave: string) => {
-        // Alias unificado (issue #47): grupos gravados "o.u.i paris" contam para a marca "O.U.i".
-        const daMarca = grupos.filter((g) => chaveMarca(g.marca_chave) === chave);
+        const daMarca = grupos.filter((g) => g.marca_chave === chave);
         const oficiais = daMarca.filter((g) => g.origem === 'OFICIAL');
         if (oficiais.length === 0) return { quantidade: daMarca.reduce((t, g) => t + g._count._all, 0), cicloOficial: null as string | null };
         const atual = oficiais.reduce((m, g) => ((g._max.atualizado_em ?? 0) > (m._max.atualizado_em ?? 0) ? g : m));
-        const quantidade = oficiais.filter((g) => g.ciclo === atual.ciclo).reduce((t, g) => t + g._count._all, 0);
-        return { quantidade, cicloOficial: atual.ciclo };
+        return { quantidade: atual._count._all, cicloOficial: atual.ciclo };
       };
 
       return reply.status(200).send(
         marcas.map((m) => ({
-          catalogo_compartilhado_quantidade: referencia(chaveMarca(m.nome)).quantidade,
+          catalogo_compartilhado_quantidade: referencia(normalizarTexto(m.nome)).quantidade,
           /** Ciclo da carga oficial disponível para esta marca (null se só houver lista das revendedoras). */
-          catalogo_oficial_ciclo: referencia(chaveMarca(m.nome)).cicloOficial,
+          catalogo_oficial_ciclo: referencia(normalizarTexto(m.nome)).cicloOficial,
           id: m.id,
           operacao_id: m.operacao_id,
           nome: m.nome,

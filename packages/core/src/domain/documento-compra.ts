@@ -1,5 +1,4 @@
 import type { NotaFiscalParseada } from './nfe.js';
-import { chaveMarca } from './catalogo.js';
 
 /**
  * Documento de compra normalizado: formato único que qualquer documento da
@@ -112,8 +111,7 @@ export function escolherReferenciaCatalogo<T extends ReferenciaCatalogoCandidata
   if (candidatas.length === 0) return null;
   let pool = candidatas;
   if (preferencias.marcaChavePreferida) {
-    // Alias unificado (issue #47): referência gravada "o.u.i paris" casa com a marca "O.U.i" e vice-versa.
-    const daMarca = pool.filter((c) => chaveMarca(c.marca_chave) === chaveMarca(preferencias.marcaChavePreferida));
+    const daMarca = pool.filter((c) => c.marca_chave === preferencias.marcaChavePreferida);
     if (daMarca.length > 0) pool = daMarca;
   }
   if (preferencias.ciclo) {

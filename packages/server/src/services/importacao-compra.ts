@@ -6,7 +6,6 @@ import {
   DomainError,
   escolherReferenciaCatalogo,
   gerarUuidV7,
-  chaveMarca,
   limparNomeAbreviadoDocumento,
   normalizarTexto,
   parsearTextoDanfePdf,
@@ -790,15 +789,15 @@ async function montarPreviaExtrato(request: FastifyRequest<{ Body: PreviaExtrato
     'quem disse berenice',
     'o.u.i',
     'oui',
-    ...(marcaSugerida ? [chaveMarca(marcaSugerida.nome)] : [])
+    ...(marcaSugerida ? [normalizarTexto(marcaSugerida.nome)] : [])
   ]);
   const nomeCatalogoPorCodigo = new Map<string, string>();
   for (const codigo of codigosRevista) {
     const candidatas = referencias.filter(
-      (r) => r.codigo_revista === codigo && chavesGrupo.has(chaveMarca(r.marca_chave))
+      (r) => r.codigo_revista === codigo && chavesGrupo.has(normalizarTexto(r.marca_chave))
     );
     const escolhida = escolherReferenciaCatalogo(candidatas, {
-      marcaChavePreferida: marcaSugerida ? chaveMarca(marcaSugerida.nome) : null,
+      marcaChavePreferida: marcaSugerida ? normalizarTexto(marcaSugerida.nome) : null,
       ciclo: extrato.ciclo
     });
     if (escolhida) {

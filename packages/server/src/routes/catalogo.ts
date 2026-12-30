@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import {
-  chavesMarca,
   createProblemDetails,
+  normalizarTexto,
   classificarCodigo,
   variantesCodigoBarras,
   type LinhaCatalogo
@@ -154,7 +154,7 @@ export const catalogoRoutes: FastifyPluginAsync = async (fastify) => {
         refs = await fastify.prisma.produtoReferencia.findMany({ where: { codigo_barras: { in: variantesCodigoBarras(c.valor) } }, take: 5 });
       } else if (c.tipo === 'REVISTA') {
         const marcas = await request.tenantPrisma.marca.findMany({ select: { nome: true } });
-        const chaves = marcas.flatMap((m) => chavesMarca(m.nome));
+        const chaves = marcas.map((m) => normalizarTexto(m.nome));
         refs = chaves.length
           ? await fastify.prisma.produtoReferencia.findMany({ where: { codigo_revista: c.valor, marca_chave: { in: chaves } }, take: 5 })
           : [];
