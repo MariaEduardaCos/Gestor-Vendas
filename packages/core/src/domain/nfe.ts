@@ -1,4 +1,5 @@
 import { DomainError, createProblemDetails } from '../errors/problem-details.js';
+import { marcaConhecida } from './catalogo.js';
 
 function normalizarTexto(texto: string): string {
   return texto
@@ -353,12 +354,18 @@ export function sugerirMarcaPorEmitente(
   if (!texto) return null;
 
   for (const m of marcas) {
-    const nomeMarca = normalizarTexto(m.nome);
-    if (!nomeMarca) continue;
-    if (texto.includes(nomeMarca)) return m.id;
-    // Remove artigos ("o boticario" -> "boticario")
-    const principal = nomeMarca.replace(/^(o|a|os|as)\s+/, '');
-    if (principal.length >= 4 && texto.includes(principal)) return m.id;
+    // Nome e alias da mesma marca (issue #47): emitente "O.U.I PARIS" casa com a
+    // marca cadastrada "O.U.i", e emitente "O.U.I" casa com "O.U.i Paris".
+    const conhecida = marcaConhecida(m.nome);
+    const nomes = [m.nome, ...(conhecida ? [conhecida.nome, ...(conhecida.aliases ?? [])] : [])];
+    for (const nome of nomes) {
+      const nomeMarca = normalizarTexto(nome);
+      if (!nomeMarca) continue;
+      if (texto.includes(nomeMarca)) return m.id;
+      // Remove artigos ("o boticario" -> "boticario")
+      const principal = nomeMarca.replace(/^(o|a|os|as)\s+/, '');
+      if (principal.length >= 4 && texto.includes(principal)) return m.id;
+    }
   }
   return null;
 }

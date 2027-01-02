@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient, ProdutoReferencia } from '@prisma/client';
-import { chaveProdutoCatalogo, chavesCandidatasCatalogo, gerarUuidV7, normalizarTexto, variantesCodigoBarras, type LinhaCatalogo } from '@consultorasync/core';
+import { chaveMarca, chaveProdutoCatalogo, chavesCandidatasCatalogo, chavesMarca, gerarUuidV7, variantesCodigoBarras, type LinhaCatalogo } from '@consultorasync/core';
 
 export interface ResumoCargaOficial {
   marca: string;
@@ -25,7 +25,9 @@ export async function acharReferenciaExistente(
 ): Promise<ProdutoReferencia | null> {
   const candidatas = await db.produtoReferencia.findMany({
     where: {
-      marca_chave: marcaChave,
+      // Alias unificado (issue #47): referência gravada com o nome antigo
+      // ("o.u.i paris") é achada e atualizada, não duplicada na chave nova.
+      marca_chave: { in: chavesMarca(marcaChave) },
       OR: [
         { chave: { in: chavesCandidatasCatalogo(linha) } },
         ...(linha.codigoRevista ? [{ codigo_revista: linha.codigoRevista }] : []),
@@ -34,12 +36,18 @@ export async function acharReferenciaExistente(
     },
     orderBy: [{ atualizado_em: 'desc' }, { id: 'asc' }]
   });
-  if (candidatas.length === 0) return null;
+  // Código da revista diferente é outro produto (variante), mesmo com o mesmo
+  // EAN na fonte: casar pelo EAN aqui fundiria variantes e perderia uma delas
+  // (aconteceu com Mary Kay/Hinode, cujas lojas repetem EAN entre variantes).
+  const compativeis = candidatas.filter(
+    (r) => !linha.codigoRevista || !r.codigo_revista || r.codigo_revista === linha.codigoRevista
+  );
+  if (compativeis.length === 0) return null;
   // Prefere quem casa pelo código da revista (identidade da campanha), depois pelo EAN.
   return (
-    candidatas.find((r) => linha.codigoRevista && r.codigo_revista === linha.codigoRevista) ??
-    candidatas.find((r) => linha.codigoBarras && r.codigo_barras && variantesCodigoBarras(linha.codigoBarras).includes(r.codigo_barras)) ??
-    candidatas[0]
+    compativeis.find((r) => linha.codigoRevista && r.codigo_revista === linha.codigoRevista) ??
+    compativeis.find((r) => linha.codigoBarras && r.codigo_barras && variantesCodigoBarras(linha.codigoBarras).includes(r.codigo_barras)) ??
+    compativeis[0]
   );
 }
 
@@ -64,7 +72,7 @@ export async function carregarCatalogoOficial(
   if (!cicloLimpo) throw new Error('Informe o ciclo ou campanha.');
   if (linhas.length === 0) throw new Error('A lista não tem nenhum produto.');
 
-  const marcaChave = normalizarTexto(marca);
+  const marcaChave = chaveMarca(marca);
   let criados = 0;
   let atualizados = 0;
 

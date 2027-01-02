@@ -42,14 +42,20 @@ export function FotoProduto({
       </div>
     );
   }
+  // Destaque no produto: a foto oficial vem com muito fundo; o zoom leve com
+  // recorte do excesso (overflow-hidden) aproxima a embalagem sem hospedar
+  // imagem recortada nem custo de storage. object-contain continua valendo
+  // para não cortar o produto.
   return (
-    <img
-      src={url}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setUrlQuebrada(url)}
-      className={`${lado} rounded-md object-contain bg-white border border-border-hairline shrink-0`}
-    />
+    <span className={`${lado} rounded-md bg-white border border-border-hairline shrink-0 overflow-hidden inline-flex`}>
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setUrlQuebrada(url)}
+        className="w-full h-full object-contain scale-[1.18]"
+      />
+    </span>
   );
 }
